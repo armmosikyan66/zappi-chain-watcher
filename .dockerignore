@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+.env
+.env.*
+.git
+.husky
+test
+docs
+scripts
+*.md
+Dockerfile
+.dockerignore
+railway.toml
+.env.docker

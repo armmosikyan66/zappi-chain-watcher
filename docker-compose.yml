@@ -1,0 +1,15 @@
+# Local auto-run for zappi-chain-watcher on the Mac.
+# Redis (6380) and Postgres (5435) run on the Mac host, so the container reaches them
+# through host.docker.internal. .env.docker is generated from .env.local by
+# "npm run docker:env" and holds only the two rewritten URLs. It is git-ignored.
+services:
+  chain-watcher:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env.local
+      - .env.docker
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '3100:3100'

@@ -45,7 +45,7 @@ Inside a container `localhost` is the container itself, not your Mac. Use `host.
 | `DATABASE_URL` | required | Postgres, **read-only user only** |
 | `DB_RETRY_MS` | `30000` | Give up (exit 1) if the DB is down this long |
 | `REDIS_RETRY_MS` | `30000` | Give up (exit 1) if Redis is down this long |
-| `SILENCE_EXIT_MS` | `60000` | Exit 1 if no firehose message for this long |
+| `SILENCE_EXIT_MS` | `60000` | If no firehose message for this long, log, report to Sentry, reconnect, and keep `/healthz` at 503 until a fresh message |
 | `BATCH_MS` / `BATCH_MAX` | `1000` / `100` | Flush a batch every 1 s or at 100 hints |
 | `PORT` | `3100` | Port for `/healthz` |
 | `SENTRY_DSN` | empty = off | Errors only |

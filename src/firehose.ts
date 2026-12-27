@@ -19,10 +19,12 @@ export type Firehose = {
 
 export type SilenceWatch = {
   touch: () => void;
+  rearm: () => void;
   stop: () => void;
 };
 
-// Calls onSilent once when no message arrived for silenceMs. Every message resets the clock.
+// Calls onSilent when no message arrived for silenceMs. Every message resets the clock.
+// After a fire, rearm() (or a later message) resets the clock so a later gap can fire again.
 // The clock starts when the watch starts, so a feed that never connects also triggers it.
 export function watchSilence(
   silenceMs: number,
@@ -34,12 +36,16 @@ export function watchSilence(
   const timer = setInterval(() => {
     if (fired || Date.now() - lastMessage < silenceMs) return;
     fired = true;
-    clearInterval(timer);
     onSilent(new Error(`No firehose message for ${silenceMs} ms`));
   }, checkEveryMs);
   timer.unref();
+  const reset = () => {
+    lastMessage = Date.now();
+    fired = false;
+  };
   return {
-    touch: () => (lastMessage = Date.now()),
+    touch: reset,
+    rearm: reset,
     stop: () => clearInterval(timer),
   };
 }
@@ -57,11 +63,6 @@ export function parseData(data: unknown): unknown {
 export function startFirehose(options: FirehoseOptions): Firehose {
   let connected = false;
   let lastMessage: number | null = null;
-  const silence = watchSilence(
-    options.silenceMs,
-    options.onSilent,
-    options.checkEveryMs,
-  );
 
   const client = new Centrifuge(options.url, { websocket: WebSocket });
   client.on('connected', () => (connected = true));
@@ -71,6 +72,26 @@ export function startFirehose(options: FirehoseOptions): Firehose {
   const subscription = client.newSubscription(
     `/transaction/network/${options.network}`,
   );
+
+  const reconnect = () => {
+    client.disconnect();
+    subscription.subscribe();
+    client.connect();
+  };
+
+  const silence = watchSilence(
+    options.silenceMs,
+    (error) => {
+      try {
+        reconnect();
+      } finally {
+        silence.rearm();
+      }
+      options.onSilent(error);
+    },
+    options.checkEveryMs,
+  );
+
   subscription.on('publication', (ctx) => {
     lastMessage = Date.now();
     silence.touch();
@@ -81,8 +102,10 @@ export function startFirehose(options: FirehoseOptions): Firehose {
   subscription.subscribe();
   client.connect();
 
-  // A short disconnect is fine: centrifuge reconnects by itself, and only silence for
-  // silenceMs is fatal. The connected flag is used by /healthz.
+  // A short disconnect is fine: centrifuge reconnects by itself. Silence for
+  // silenceMs forces disconnect, connect and resubscribe, then re-arms the watch.
+  // /healthz uses the connected flag and lastMessageAt, so it stays 503 until a
+  // fresh publication.
   return {
     stop: () => {
       silence.stop();

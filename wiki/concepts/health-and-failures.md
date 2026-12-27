@@ -1,7 +1,7 @@
 ---
 title: Health and failures
 type: concept
-about: /healthz, silence exit, Redis/DB give-up, shutdown, restart policy
+about: /healthz, silence reconnect, Redis/DB give-up, shutdown, restart policy
 origin: asserted
 derived_from:
   - src/health.ts
@@ -13,7 +13,7 @@ derived_from:
   - railway.toml
   - docker-compose.yml
   - Dockerfile
-updated: 2026-12-11
+updated: 2026-12-27
 tags: [concept, health, failures, restart]
 ---
 
@@ -26,6 +26,14 @@ tags: [concept, health, failures, restart]
 - **(asserted)** `/healthz` does **not** check Redis or the database. — `src/health.ts`
 - **(asserted)** The Docker image has no Docker `HEALTHCHECK` on purpose; Railway's deploy health check uses `/healthz`. — `Dockerfile`
 
+## Firehose silence (non-fatal)
+
+- **(asserted)** No message for `SILENCE_EXIT_MS` (default 60 s) keeps the process running. The clock starts when the watch starts, so a feed that never connects also triggers it. Checked every 5 s. — `src/firehose.ts` (`watchSilence`)
+- **(asserted)** On silence, `startFirehose` forces a Centrifuge reconnect (`disconnect()`, `subscribe()`, `connect()`), re-arms the silence watch, then calls `onSilent`. — `src/firehose.ts`
+- **(asserted)** `src/main.ts` logs `firehose silent for <SILENCE_EXIT_MS> ms; reconnecting` and reports the error to Sentry. Redis, Postgres, the batcher and the health server stay up. — `src/main.ts`
+- **(asserted)** After re-arm, a later gap of `SILENCE_EXIT_MS` can fire again. A publication also resets the clock. — `src/firehose.ts` (`watchSilence`), `test/silence.test.ts`
+- **(asserted)** `/healthz` stays 503 while the client is disconnected or the last message is older than `SILENCE_EXIT_MS`, and returns 200 after a fresh publication. — `src/health.ts`
+
 ## Exits (exit code 1)
 
 All fatal problems go through one path in `src/main.ts` (`die`): log `fatal (<source>)`, report to Sentry, stop the batcher, flush the batcher's buffer into the match stage, flush Sentry, `process.exit(1)`.
@@ -33,7 +41,6 @@ All fatal problems go through one path in `src/main.ts` (`die`): log `fatal (<so
 | Cause | When | Source |
 |---|---|---|
 | Bad env | at start | `src/main.ts` |
-| Firehose silence | no message for `SILENCE_EXIT_MS` (default 60 s). The clock starts when the watch starts, so a feed that never connects also triggers it. Checked every 5 s. Fires once. | `src/firehose.ts` (`watchSilence`) |
 | Database down | the DB check keeps failing for `DB_RETRY_MS` (default 30 s) | `src/zappi-match.ts`, `src/retry-stage.ts` |
 | Redis down | adding the job keeps failing for `REDIS_RETRY_MS` (default 30 s) | `src/queue.ts`, `src/retry-stage.ts` |
 

@@ -11,7 +11,7 @@ derived_from:
   - docker-compose.yml
   - scripts/make-docker-env.sh
   - src/main.ts
-updated: 2026-12-11
+updated: 2026-12-27
 tags: [concept, config, env]
 ---
 
@@ -30,7 +30,7 @@ Parsed with zod in `src/config.ts`. A bad or missing variable stops the process 
 | `DATABASE_URL` | yes | — | Postgres. **Read-only user only** (`docs/readonly-db-user.sql`). |
 | `DB_RETRY_MS` | no | `30000` | Give up (exit 1) if the DB keeps failing this long. |
 | `REDIS_RETRY_MS` | no | `30000` | Give up (exit 1) if Redis keeps failing this long. |
-| `SILENCE_EXIT_MS` | no | `60000` | Exit 1 if no firehose message arrived for this long. Also the age limit for `/healthz`. |
+| `SILENCE_EXIT_MS` | no | `60000` | If no firehose message arrived for this long: log, report to Sentry, reconnect Centrifuge, re-arm the watch. Also the age limit for `/healthz`. |
 | `BATCH_MS` | no | `1000` | Flush a batch every this many ms. |
 | `BATCH_MAX` | no | `100` | Flush a batch when it holds this many hints. |
 | `PORT` | no | `3100` | Port for `/healthz`. |

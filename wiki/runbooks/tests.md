@@ -14,7 +14,7 @@ derived_from:
   - test/silence.test.ts
   - test/config.test.ts
   - test/health.test.ts
-updated: 2026-12-11
+updated: 2026-12-27
 tags: [runbook, tests, jest]
 ---
 
@@ -34,7 +34,7 @@ npm test
 | `test/zappi-match.test.ts` | sender or receiver Zappi keeps the hint, one query per batch; pubkey fallback; no address dropped; both `spark1` and `sp1` asked; DB down holds batches in order; give up after `dbRetryMs` |
 | `test/address.test.ts` | `sp1` / `spark1` / pubkey → both forms; REGTEST prefixes; other-network identifier rejected; invalid input → `[]` |
 | `test/queue.test.ts` | Redis down holds batches in order; give up after `redisRetryMs`; job data is `{ v: 1, hints }` |
-| `test/silence.test.ts` | silence fires once after the limit; a message resets the clock; `stop()` prevents it |
+| `test/silence.test.ts` | silence fires after the limit; a message resets the clock; it does not fire again until re-armed; after re-arm a later gap fires again; `stop()` prevents it |
 | `test/config.test.ts` | defaults; string numbers; REGTEST; empty `SENTRY_DSN` = off; missing or bad values fail with a clear message |
 | `test/health.test.ts` | healthy only when connected and a recent message; 200 / 503 on `/healthz`; 404 elsewhere |
 

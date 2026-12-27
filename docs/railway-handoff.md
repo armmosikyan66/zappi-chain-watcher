@@ -33,7 +33,7 @@ A small Node service. It listens to the Sparkscan live feed, keeps only sats (`s
 | `USDB_TOKEN_IDENTIFIER` | The USDB token id for that network, the same value Nest uses (`USDB_TOKEN_IDENTIFIER`). |
 | `SPARK_NETWORK` | `MAINNET`. The zappi-nest `develop` docs (`docs/environment-vars.md`) say `SPARK_NETWORK` is `MAINNET` on both staging and production. |
 | `SPARKSCAN_WS_URL` | `wss://updates.sparkscan.io/connection/websocket` |
-| `SILENCE_EXIT_MS` | `60000` (exit 1 if the feed is silent this long; Railway restarts it) |
+| `SILENCE_EXIT_MS` | `60000` (if the feed is silent this long: log, Sentry, reconnect; `/healthz` stays 503 until a fresh message) |
 | `REDIS_RETRY_MS` / `DB_RETRY_MS` | `30000` (hold batches in memory, then exit 1) |
 | `BATCH_MS` / `BATCH_MAX` | `1000` / `100` |
 | `PORT` | `3100` |

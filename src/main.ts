@@ -70,7 +70,12 @@ function main(): void {
     url: config.wsUrl,
     network: config.network,
     silenceMs: config.silenceExitMs,
-    onSilent: (error) => void die(error, 'firehose'),
+    onSilent: (error) => {
+      console.error(
+        `firehose silent for ${config.silenceExitMs} ms; reconnecting`,
+      );
+      reportError(error, { source: 'firehose' });
+    },
     onMessage: (message) => {
       const hint = toHint(message, config.usdbTokenId);
       if (!hint) return;

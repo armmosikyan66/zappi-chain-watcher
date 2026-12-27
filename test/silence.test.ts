@@ -25,11 +25,23 @@ describe('watchSilence', () => {
     expect(onSilent).toHaveBeenCalledTimes(1);
   });
 
-  it('fires only once', () => {
+  it('fires only once until re-armed', () => {
     const onSilent = jest.fn();
     watchSilence(10_000, onSilent, 1000);
     jest.advanceTimersByTime(60_000);
     expect(onSilent).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires again after re-arm', () => {
+    const onSilent = jest.fn();
+    const watch = watchSilence(10_000, onSilent, 1000);
+    jest.advanceTimersByTime(11_000);
+    expect(onSilent).toHaveBeenCalledTimes(1);
+    watch.rearm();
+    jest.advanceTimersByTime(9_000);
+    expect(onSilent).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(2_000);
+    expect(onSilent).toHaveBeenCalledTimes(2);
   });
 
   it('stop() prevents the callback', () => {

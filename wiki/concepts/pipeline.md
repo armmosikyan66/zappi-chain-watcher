@@ -14,7 +14,7 @@ derived_from:
   - src/queue.ts
   - src/retry-stage.ts
   - docs/readonly-db-user.sql
-updated: 2026-12-11
+updated: 2026-12-27
 tags: [concept, watcher, pipeline, firehose]
 ---
 
@@ -43,7 +43,7 @@ flowchart LR
 
 - **(asserted)** `startFirehose` uses the `centrifuge` client with `ws` and subscribes to `/transaction/network/<SPARK_NETWORK>`. — `src/firehose.ts`
 - **(asserted)** Publication data is a JSON string; an object is accepted too. Bad JSON becomes `null` and is dropped by the filter. — `src/firehose.ts` (`parseData`)
-- **(asserted)** A short disconnect is not fatal: Centrifuge reconnects by itself. Only silence for `SILENCE_EXIT_MS` is fatal. — `src/firehose.ts` (comment), `src/main.ts`
+- **(asserted)** A short disconnect is not fatal: Centrifuge reconnects by itself. Silence for `SILENCE_EXIT_MS` forces `disconnect()`, `subscribe()` and `connect()`, re-arms the watch, logs a non-fatal line and reports to Sentry. The process stays up. — `src/firehose.ts`, `src/main.ts`
 - **(inferred)** Messages missed during a disconnect are not replayed. The firehose probe saw `recoverable=false` on the subscription. The watcher does no gap fill ([open items](open-items.md)). — architect probe findings `/workspace/zappi-architect/firehose-probe/findings.md` (box)
 
 ## 2. Filter

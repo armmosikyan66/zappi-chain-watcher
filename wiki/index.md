@@ -3,8 +3,8 @@ title: Wiki index
 type: overview
 about: catalog of all zappi-chain-watcher wiki pages
 origin: inferred
-updated: 2026-12-11
-last_change: 2026-12-11 The watcher wiki was created (14 wiki pages). See wiki/log.md.
+updated: 2026-12-27
+last_change: 2026-12-27 Firehose silence reconnects instead of exiting. See wiki/log.md.
 tags: [index]
 ---
 
@@ -23,7 +23,7 @@ Catalog of the zappi-chain-watcher wiki. Read this first, then open only the pag
 - [Money safety](concepts/money-safety.md) — the watcher is a hint only; read-only DB; Nest re-reads Spark through `SparkCaptureInbox.accept()`; nothing is credited on an unverified hint
 - [Live-feed vs REST type names](concepts/feed-type-names.md) — `lightning_to_spark`/`spark_to_lightning` = REST `lightning_payment`, `bitcoin_to_spark` = `bitcoin_deposit`, `spark_to_bitcoin` = `bitcoin_withdrawal`; v1 sats + USDB only
 - [Configuration](concepts/configuration.md) — env var names, defaults and meanings, no values
-- [Health and failures](concepts/health-and-failures.md) — `/healthz` on 3100, 60 s silence exit, 30 s Redis/DB give-up, shutdown, restart policy
+- [Health and failures](concepts/health-and-failures.md) — `/healthz` on 3100, 60 s silence reconnect, 30 s Redis/DB give-up, shutdown, restart policy
 - [Nest consumer (planned)](concepts/nest-consumer.md) — planned `watcher-hints` worker in zappi-nest behind `WATCHER_HINTS_ENABLED` (off when unset), start order, alerts
 - [Open items and later work](concepts/open-items.md) — Lightning/L1 triggers, reconnect gap fill, hidden multi-transfer receivers, moving into zappi-nest, doc inconsistencies
 

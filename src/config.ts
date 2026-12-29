@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAINNET_USDB_TOKEN_IDENTIFIER } from './listen.js';
 
 const toUndefinedIfEmpty = (v: string | undefined) => (v ? v : undefined);
 
@@ -6,33 +7,41 @@ const schema = z.object({
   SPARK_NETWORK: z.enum(['MAINNET', 'REGTEST']).default('MAINNET'),
   SPARKSCAN_WS_URL: z
     .string()
-    .regex(/^wss?:\/\//, 'must start with ws:// or wss://'),
-  USDB_TOKEN_IDENTIFIER: z.string().min(1),
-  REDIS_URL: z.string().min(1),
-  // Must be a READ-ONLY database user (see docs/readonly-db-user.sql).
-  DATABASE_URL: z.string().min(1),
-  DB_RETRY_MS: z.coerce.number().int().positive().default(30000),
-  SENTRY_DSN: z.string().optional().transform(toUndefinedIfEmpty),
-  SILENCE_EXIT_MS: z.coerce.number().int().positive().default(60000),
-  REDIS_RETRY_MS: z.coerce.number().int().positive().default(30000),
-  BATCH_MS: z.coerce.number().int().positive().default(1000),
-  BATCH_MAX: z.coerce.number().int().positive().default(100),
+    .regex(/^wss?:\/\//, 'must start with ws:// or wss://')
+    .default('wss://updates.sparkscan.io/connection/websocket'),
+  SPARKSCAN_API_URL: z
+    .string()
+    .regex(/^https?:\/\//, 'must start with http:// or https://')
+    .default('https://api.sparkscan.io'),
+  // Secret for the X-API-Key header on /api/* endpoints.
+  API_KEY: z.string().min(16, 'set a long random API_KEY (16+ chars)'),
   PORT: z.coerce.number().int().positive().default(3100),
+  DB_PATH: z.string().min(1).default('./data/watcher.db'),
+  BACKFILL_PAGE_SIZE: z.coerce.number().int().positive().default(100),
+  BACKFILL_MAX_PAGES: z.coerce.number().int().positive().default(2),
+  BACKFILL_DELAY_MS: z.coerce.number().int().nonnegative().default(400),
+  SILENCE_MS: z.coerce.number().int().positive().default(60000),
+  WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  WEBHOOK_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  DEBUG: z.string().optional().transform(toUndefinedIfEmpty),
+  USDB_TOKEN_IDENTIFIER: z.string().min(1).optional(),
 });
 
 export type Config = {
   network: 'MAINNET' | 'REGTEST';
   wsUrl: string;
-  usdbTokenId: string;
-  redisUrl: string;
-  databaseUrl: string;
-  dbRetryMs: number;
-  sentryDsn: string | undefined;
-  silenceExitMs: number;
-  redisRetryMs: number;
-  batchMs: number;
-  batchMax: number;
+  apiUrl: string;
+  apiKey: string;
   port: number;
+  dbPath: string;
+  backfillPageSize: number;
+  backfillMaxPages: number;
+  backfillDelayMs: number;
+  silenceMs: number;
+  webhookTimeoutMs: number;
+  webhookAttempts: number;
+  debug: boolean;
+  usdbTokenId: string;
 };
 
 export function loadConfig(
@@ -49,15 +58,17 @@ export function loadConfig(
   return {
     network: e.SPARK_NETWORK,
     wsUrl: e.SPARKSCAN_WS_URL,
-    usdbTokenId: e.USDB_TOKEN_IDENTIFIER,
-    redisUrl: e.REDIS_URL,
-    databaseUrl: e.DATABASE_URL,
-    dbRetryMs: e.DB_RETRY_MS,
-    sentryDsn: e.SENTRY_DSN,
-    silenceExitMs: e.SILENCE_EXIT_MS,
-    redisRetryMs: e.REDIS_RETRY_MS,
-    batchMs: e.BATCH_MS,
-    batchMax: e.BATCH_MAX,
+    apiUrl: e.SPARKSCAN_API_URL,
+    apiKey: e.API_KEY,
     port: e.PORT,
+    dbPath: e.DB_PATH,
+    backfillPageSize: e.BACKFILL_PAGE_SIZE,
+    backfillMaxPages: e.BACKFILL_MAX_PAGES,
+    backfillDelayMs: e.BACKFILL_DELAY_MS,
+    silenceMs: e.SILENCE_MS,
+    webhookTimeoutMs: e.WEBHOOK_TIMEOUT_MS,
+    webhookAttempts: e.WEBHOOK_ATTEMPTS,
+    debug: e.DEBUG === '1',
+    usdbTokenId: e.USDB_TOKEN_IDENTIFIER ?? MAINNET_USDB_TOKEN_IDENTIFIER,
   };
 }

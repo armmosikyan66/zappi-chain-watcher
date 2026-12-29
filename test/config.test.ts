@@ -1,64 +1,44 @@
 import { loadConfig } from '../src/config.js';
 
-const valid = {
-  SPARKSCAN_WS_URL: 'wss://updates.sparkscan.io/connection/websocket',
-  USDB_TOKEN_IDENTIFIER: 'btkn1usdb',
-  REDIS_URL: 'redis://localhost:6380/0',
-  DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+const good = {
+  API_KEY: 'a-very-long-random-string-1234567890',
 };
 
 describe('loadConfig', () => {
   it('applies defaults', () => {
-    const config = loadConfig(valid);
-    expect(config.network).toBe('MAINNET');
-    expect(config.silenceExitMs).toBe(60000);
-    expect(config.redisRetryMs).toBe(30000);
-    expect(config.batchMs).toBe(1000);
-    expect(config.batchMax).toBe(100);
-    expect(config.port).toBe(3100);
-    expect(config.dbRetryMs).toBe(30000);
-    expect(config.databaseUrl).toBe('postgresql://u:p@localhost:5432/db');
-    expect(config.sentryDsn).toBeUndefined();
+    const c = loadConfig(good);
+    expect(c.network).toBe('MAINNET');
+    expect(c.wsUrl).toBe('wss://updates.sparkscan.io/connection/websocket');
+    expect(c.apiUrl).toBe('https://api.sparkscan.io');
+    expect(c.port).toBe(3100);
+    expect(c.dbPath).toBe('./data/watcher.db');
+    expect(c.backfillMaxPages).toBe(2);
+    expect(c.debug).toBe(false);
+    expect(c.usdbTokenId).toBe(
+      'btkn1xgrvjwey5ngcagvap2dzzvsy4uk8ua9x69k82dwvt5e7ef9drm9qztux87',
+    );
   });
 
-  it('reads numbers from strings and allows REGTEST', () => {
-    const config = loadConfig({
-      ...valid,
+  it('accepts overrides', () => {
+    const c = loadConfig({
+      ...good,
       SPARK_NETWORK: 'REGTEST',
-      BATCH_MAX: '50',
-      PORT: '4000',
+      PORT: '8080',
+      DEBUG: '1',
+      BACKFILL_PAGE_SIZE: '50',
     });
-    expect(config.network).toBe('REGTEST');
-    expect(config.batchMax).toBe(50);
-    expect(config.port).toBe(4000);
+    expect(c.network).toBe('REGTEST');
+    expect(c.port).toBe(8080);
+    expect(c.debug).toBe(true);
+    expect(c.backfillPageSize).toBe(50);
   });
 
-  it('treats an empty SENTRY_DSN as disabled', () => {
-    expect(loadConfig({ ...valid, SENTRY_DSN: '' }).sentryDsn).toBeUndefined();
-    expect(
-      loadConfig({ ...valid, SENTRY_DSN: 'https://x@y/1' }).sentryDsn,
-    ).toBe('https://x@y/1');
+  it('rejects a short API key', () => {
+    expect(() => loadConfig({ API_KEY: 'short' })).toThrow(/API_KEY/);
   });
 
-  it('fails with a clear message when a variable is missing', () => {
-    expect(() =>
-      loadConfig({ ...valid, USDB_TOKEN_IDENTIFIER: undefined }),
-    ).toThrow(/USDB_TOKEN_IDENTIFIER/);
-  });
-
-  it('requires DATABASE_URL', () => {
-    expect(() => loadConfig({ ...valid, DATABASE_URL: undefined })).toThrow(
-      /DATABASE_URL/,
-    );
-  });
-
-  it('fails on a bad network, url or number', () => {
-    expect(() => loadConfig({ ...valid, SPARK_NETWORK: 'TESTNET' })).toThrow(
-      /SPARK_NETWORK/,
-    );
-    expect(() =>
-      loadConfig({ ...valid, SPARKSCAN_WS_URL: 'http://x' }),
-    ).toThrow(/SPARKSCAN_WS_URL/);
-    expect(() => loadConfig({ ...valid, BATCH_MS: 'abc' })).toThrow(/BATCH_MS/);
+  it('rejects a bad ws url and bad network', () => {
+    expect(() => loadConfig({ ...good, SPARKSCAN_WS_URL: 'https://nope' })).toThrow(/ws/);
+    expect(() => loadConfig({ ...good, SPARK_NETWORK: 'DEVNET' })).toThrow(/SPARK_NETWORK/);
   });
 });

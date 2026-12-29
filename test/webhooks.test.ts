@@ -1,0 +1,360 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createStore } from '../src/store.js';
+import {
+  buildLiveTransactionPayload,
+  classifyWebhookStatus,
+  deliverWebhook,
+  enqueueLiveDeliveries,
+  processOutbox,
+  signPayload,
+  verifySignature,
+} from '../src/webhooks.js';
+import type { NormalizedTx } from '../src/feed-message.js';
+import { canonicalKey } from '../src/address.js';
+
+const payload = {
+  v: 1 as const,
+  kind: 'transaction' as const,
+  network: 'MAINNET',
+  address: 'spark1test',
+  direction: 'incoming' as const,
+  transaction: { id: 'tx-1', type: 'spark_to_spark', status: 'sent' },
+  deliveredAt: '2026-12-28T08:00:00.000Z',
+};
+
+const A_SPARK = 'spark1pgss9yjrkkhtuztyy5tfqeurlal2tnxp7hqdjglwkrmwga2sf4j06sznlsm3vn';
+
+function tmpDb() {
+  return join(mkdtempSync(join(tmpdir(), 'wh-')), 't.db');
+}
+
+function tmpStore() {
+  return createStore(tmpDb());
+}
+
+describe('live payload', () => {
+  it('keeps v:1 watched address, direction, and transaction hint fields', () => {
+    const tx: NormalizedTx = {
+      id: 'tx-usdb',
+      network: 'MAINNET',
+      type: 'token_transfer',
+      status: 'confirmed',
+      amountSats: null,
+      tokenAmount: '1000000',
+      tokenAddress: 'btkn1usdb',
+      fromIdentifier: 'sp1from',
+      fromPubkey: null,
+      toIdentifier: 'spark1to',
+      toPubkey: null,
+      bitcoinTxid: null,
+      isPrivate: false,
+      tokenIoDetails: null,
+      updatedAt: '2026-12-28T08:01:15.516473Z',
+      processedAt: '2026-12-28T08:01:16.140837Z',
+    };
+    const built = buildLiveTransactionPayload({
+      network: 'MAINNET',
+      address: 'spark1watched',
+      direction: 'incoming',
+      tx,
+      deliveredAt: '2026-12-28T08:01:16.200Z',
+    });
+    expect(built).toEqual({
+      v: 1,
+      kind: 'transaction',
+      network: 'MAINNET',
+      address: 'spark1watched',
+      direction: 'incoming',
+      transaction: {
+        id: 'tx-usdb',
+        type: 'token_transfer',
+        status: 'confirmed',
+        amountSats: null,
+        tokenAddress: 'btkn1usdb',
+        tokenAmount: '1000000',
+        from: 'sp1from',
+        to: 'spark1to',
+        bitcoinTxid: null,
+        updatedAt: '2026-12-28T08:01:15.516473Z',
+        processedAt: '2026-12-28T08:01:16.140837Z',
+      },
+      deliveredAt: '2026-12-28T08:01:16.200Z',
+    });
+  });
+});
+
+describe('signature', () => {
+  it('signs timestamp plus raw body and verifies', () => {
+    const sig = signPayload('secret-secret-secret', '1700000000', '{"a":1}');
+    expect(sig.startsWith('sha256=')).toBe(true);
+    expect(verifySignature('secret-secret-secret', '1700000000', '{"a":1}', sig)).toBe(true);
+  });
+
+  it('rejects a wrong secret, timestamp, or tampered body', () => {
+    const sig = signPayload('secret-secret-secret', '1700000000', '{"a":1}');
+    expect(verifySignature('wrong-wrong-wrong-12', '1700000000', '{"a":1}', sig)).toBe(false);
+    expect(verifySignature('secret-secret-secret', '1700000001', '{"a":1}', sig)).toBe(false);
+    expect(verifySignature('secret-secret-secret', '1700000000', '{"a":2}', sig)).toBe(false);
+    expect(verifySignature('secret-secret-secret', '1700000000', '{"a":1}', 'sha256=deadbeef')).toBe(false);
+  });
+});
+
+describe('classifyWebhookStatus', () => {
+  it('delivers 2xx, drops 400/401, retries 503 and 5xx', () => {
+    expect(classifyWebhookStatus(200)).toBe('delivered');
+    expect(classifyWebhookStatus(204)).toBe('delivered');
+    expect(classifyWebhookStatus(400)).toBe('dropped');
+    expect(classifyWebhookStatus(401)).toBe('dropped');
+    expect(classifyWebhookStatus(503)).toBe('retry');
+    expect(classifyWebhookStatus(500)).toBe('retry');
+  });
+});
+
+describe('deliverWebhook', () => {
+  it('posts a signed payload and logs the delivery', async () => {
+    const store = tmpStore();
+    const seen: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      seen.push({
+        url,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: String(init?.body),
+      });
+      return new Response('ok', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const hook = store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const ok = await deliverWebhook(hook, payload, { store, timeoutMs: 1000, attempts: 1, fetchFn });
+      expect(ok).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.url).toBe('https://receiver.example/hook');
+      const timestamp = seen[0]!.headers['x-watcher-timestamp'];
+      expect(timestamp).toMatch(/^\d+$/);
+      expect(seen[0]!.headers['x-watcher-event']).toBe('transaction');
+      expect(seen[0]!.headers['x-watcher-network']).toBe('MAINNET');
+      expect(seen[0]!.headers['x-watcher-signature']).toBe(
+        signPayload('topsecret-topsecret', timestamp!, seen[0]!.body),
+      );
+      expect(JSON.parse(seen[0]!.body).transaction.id).toBe('tx-1');
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('webhook outbox', () => {
+  it('enqueues one delivery per live id/status/address and ignores duplicates', () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      expect(
+        enqueueLiveDeliveries(store, payload, {
+          txId: 'tx-1',
+          status: 'sent',
+          address: 'spark1test',
+        }),
+      ).toBe(1);
+      expect(
+        enqueueLiveDeliveries(store, payload, {
+          txId: 'tx-1',
+          status: 'sent',
+          address: 'spark1test',
+        }),
+      ).toBe(0);
+      expect(
+        enqueueLiveDeliveries(
+          store,
+          { ...payload, transaction: { ...payload.transaction, status: 'confirmed' } },
+          { txId: 'tx-1', status: 'confirmed', address: 'spark1test' },
+        ),
+      ).toBe(1);
+      expect(store.listOutbox('pending')).toHaveLength(2);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('does not enqueue when REST backfill inserts a row', () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const canonical = canonicalKey(A_SPARK, null, 'MAINNET')!;
+      const w = store.addWatched({
+        canonical,
+        address: A_SPARK,
+        display: A_SPARK,
+        label: null,
+      });
+      store.insertTx({
+        id: 'rest-1',
+        status: 'confirmed',
+        addressId: w.id,
+        direction: 'incoming',
+        type: 'spark_to_spark',
+        amountSats: '1',
+        tokenAddress: null,
+        tokenAmount: null,
+        tokenDecimals: null,
+        valueUsd: null,
+        fromIdentifier: null,
+        toIdentifier: null,
+        bitcoinTxid: null,
+        txTime: null,
+        source: 'rest',
+      });
+      expect(store.listOutbox()).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('marks 2xx delivered and drops 401 and 400', async () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-ok',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch,
+      });
+      expect(store.listOutbox('delivered')).toHaveLength(1);
+
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-401',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch,
+      });
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-400',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('bad', { status: 400 })) as unknown as typeof fetch,
+      });
+      expect(store.listOutbox('dropped')).toHaveLength(2);
+      expect(store.listOutbox('pending')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('retries 503 and 5xx and keeps the row pending', async () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-503',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('later', { status: 503 })) as unknown as typeof fetch,
+      });
+      const pending = store.listOutbox('pending');
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.attempts).toBe(1);
+      expect(pending[0]!.lastError).toBe('HTTP 503');
+      expect(store.listDueOutbox(new Date().toISOString())).toHaveLength(0);
+
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-500',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch,
+      });
+      expect(store.listOutbox('pending')).toHaveLength(2);
+      expect(
+        store.listOutbox('pending').some((row) => row.lastError === 'HTTP 500'),
+      ).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('sends a fresh timestamped HMAC on outbox delivery', async () => {
+    const store = tmpStore();
+    const seen: Array<{ headers: Record<string, string>; body: string }> = [];
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-hmac',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      const before = Math.floor(Date.now() / 1000);
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          seen.push({
+            headers: (init?.headers ?? {}) as Record<string, string>,
+            body: String(init?.body),
+          });
+          return new Response('ok', { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+      const after = Math.floor(Date.now() / 1000);
+      expect(seen).toHaveLength(1);
+      const timestamp = seen[0]!.headers['x-watcher-timestamp']!;
+      expect(Number(timestamp)).toBeGreaterThanOrEqual(before);
+      expect(Number(timestamp)).toBeLessThanOrEqual(after);
+      expect(seen[0]!.headers['x-watcher-event']).toBe('transaction');
+      expect(seen[0]!.headers['x-watcher-network']).toBe('MAINNET');
+      expect(seen[0]!.headers['x-watcher-signature']).toBe(
+        signPayload('topsecret-topsecret', timestamp, seen[0]!.body),
+      );
+      expect(store.listOutbox('delivered')).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('resumes pending rows after restart', async () => {
+    const path = tmpDb();
+    const first = createStore(path);
+    first.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+    enqueueLiveDeliveries(first, payload, {
+      txId: 'tx-restart',
+      status: 'sent',
+      address: 'spark1test',
+    });
+    expect(first.listOutbox('pending')).toHaveLength(1);
+    first.close();
+
+    const second = createStore(path);
+    try {
+      expect(second.listOutbox('pending')).toHaveLength(1);
+      await processOutbox({
+        store: second,
+        timeoutMs: 1000,
+        fetchFn: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch,
+      });
+      expect(second.listOutbox('delivered')).toHaveLength(1);
+      expect(second.listOutbox('pending')).toHaveLength(0);
+    } finally {
+      second.close();
+    }
+  });
+});

@@ -67,6 +67,10 @@ The SQLite file lives in `./data/` (bind-mounted volume). `/healthz` returns
 503 until the first feed publication, then 200 — wired as the container
 healthcheck. Run one replica.
 
+On Railway, attach a Volume mounted at `/app/data`. Do not put a `VOLUME`
+instruction in the Dockerfile: Railway rejects it. The image starts as root
+so the entrypoint can chown that mount, then runs the watcher as `node`.
+
 ## Configuration
 
 | Env | Default | Meaning |

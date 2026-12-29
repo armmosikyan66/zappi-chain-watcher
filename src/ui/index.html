@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Spark Address Watcher</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --border: #2d333d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #f7931a; --green: #3fb950;
+    --red: #f85149; --blue: #58a6ff; --purple: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+    border-bottom: 1px solid var(--border); position: sticky; top: 0;
+    background: rgba(13,17,23,.92); backdrop-filter: blur(6px); z-index: 5;
+  }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+  header h1 span { color: var(--accent); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .dot.off { background: var(--red); }
+  #feed-state { color: var(--muted); font-size: 12px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 22px 60px; }
+  .grid { display: grid; grid-template-columns: 340px 1fr; gap: 18px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 18px;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  input, button {
+    font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+  }
+  input:focus { outline: 1px solid var(--accent); }
+  input.full { width: 100%; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #141414; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost:hover { border-color: var(--muted); }
+  button.danger { color: var(--red); border-color: var(--red); background: transparent; }
+  .row { display: flex; gap: 8px; }
+  ul.addr { list-style: none; margin: 10px 0 0; padding: 0; }
+  ul.addr li {
+    display: flex; align-items: center; gap: 8px; padding: 8px 8px;
+    border-top: 1px solid var(--border);
+  }
+  ul.addr li:first-child { border-top: 0; }
+  .addr-main { flex: 1; min-width: 0; }
+  .addr-label { font-weight: 600; }
+  .addr-hash { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .8px; padding: 8px 10px; border-bottom: 1px solid var(--border);
+  }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:hover td { background: rgba(255,255,255,.02); }
+  .chip {
+    display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px;
+    font-weight: 600; border: 1px solid;
+  }
+  .chip.in { color: var(--green); border-color: var(--green); }
+  .chip.out { color: var(--red); border-color: var(--red); }
+  .chip.internal { color: var(--blue); border-color: var(--blue); }
+  .chip.pending { color: #d29922; border-color: #d29922; }
+  .chip.confirmed, .chip.sent { color: var(--green); border-color: var(--green); }
+  .chip.expired { color: var(--red); border-color: var(--red); }
+  .chip.rest { color: var(--muted); border-color: var(--border); }
+  .chip.live { color: var(--purple); border-color: var(--purple); }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .amount { font-weight: 700; white-space: nowrap; }
+  .amount.in { color: var(--green); }
+  .amount.out { color: var(--red); }
+  .amount.internal { color: var(--blue); }
+  .muted { color: var(--muted); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .filters select { max-width: 220px; }
+  .stat-row { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 4px; }
+  .stat b { font-size: 18px; display: block; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  #apikey-box { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none;
+    align-items: center; justify-content: center; z-index: 50; }
+  #apikey-box .card { width: 380px; }
+  .toast {
+    position: fixed; bottom: 18px; right: 18px; padding: 10px 16px; border-radius: 8px;
+    background: var(--panel2); border: 1px solid var(--border); display: none; z-index: 60;
+  }
+  .wh-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
+  .wh-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="feed-dot"></div>
+  <h1>Spark <span>Address Watcher</span></h1>
+  <div id="feed-state">connecting…</div>
+  <div style="flex:1"></div>
+  <div class="muted mono" id="net-label"></div>
+  <button class="ghost" id="btn-key">API key</button>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="stat-row">
+      <div class="stat"><b id="st-watched">–</b><span>watched addresses</span></div>
+      <div class="stat"><b id="st-txs">–</b><span>transactions</span></div>
+      <div class="stat"><b id="st-live">–</b><span>live events</span></div>
+      <div class="stat"><b id="st-hooks">–</b><span>webhooks</span></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>Watched addresses</h2>
+        <form id="add-form" class="row">
+          <input class="full" id="in-address" placeholder="spark1… or sp1…" required />
+        </form>
+        <div class="row" style="margin-top:8px">
+          <input class="full" id="in-label" placeholder="label (optional)" />
+          <button class="primary" id="btn-add">Watch</button>
+        </div>
+        <ul class="addr" id="addr-list"></ul>
+      </div>
+
+      <div class="card">
+        <h2>Webhooks</h2>
+        <div class="row">
+          <input class="full" id="in-hook-url" placeholder="https://example.com/hook" />
+        </div>
+        <div class="row" style="margin-top:8px">
+          <input class="full" id="in-hook-secret" placeholder="HMAC secret (optional, 16+ chars)" />
+          <button class="primary" id="btn-add-hook">Add</button>
+        </div>
+        <div id="hook-list" style="margin-top:6px"></div>
+        <div class="muted" style="margin-top:10px;font-size:12px">
+          POSTs JSON on every matched transaction.
+          Signed with <span class="mono">X-Watcher-Signature: sha256=HMAC(secret, body)</span>.
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Transactions</h2>
+      <div class="filters">
+        <select id="f-address"><option value="">all addresses</option></select>
+        <select id="f-direction">
+          <option value="">all directions</option>
+          <option value="incoming">incoming</option>
+          <option value="outgoing">outgoing</option>
+          <option value="internal">internal</option>
+        </select>
+        <select id="f-type"><option value="">all types</option></select>
+        <button class="ghost" id="btn-refresh">Refresh</button>
+        <span class="muted" id="tx-count"></span>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th><th>Address</th><th></th><th>Amount</th>
+              <th>Type</th><th>Counterparty</th><th>Status</th><th>Src</th>
+            </tr>
+          </thead>
+          <tbody id="tx-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="apikey-box">
+  <div class="card">
+    <h2>API key</h2>
+    <input class="full" id="in-apikey" placeholder="API_KEY from .env" />
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="btn-save-key">Save</button>
+      <span class="muted" style="align-self:center;font-size:12px">stored in localStorage only</span>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let apiKey = localStorage.getItem('watcher_api_key') || '';
+let addresses = [];
+
+function toast(msg, ms = 2500) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(() => (t.style.display = 'none'), ms);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, ...(opts.headers || {}) },
+  });
+  if (res.status === 401) { openKeyBox(); throw new Error('unauthorized'); }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+function openKeyBox() { $('apikey-box').style.display = 'flex'; }
+
+function shorten(s, head = 8, tail = 6) {
+  if (!s) return '–';
+  return s.length <= head + tail + 3 ? s : `${s.slice(0, head)}…${s.slice(-tail)}`;
+}
+
+function fmtTime(iso) {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString();
+}
+
+function fmtAmount(tx) {
+  if (tx.type === 'token_transfer' || tx.type === 'token_multi_transfer' || tx.tokenAmount) {
+    if (tx.tokenAmount) {
+      const dec = tx.tokenDecimals ?? 2;
+      const n = Number(tx.tokenAmount) / 10 ** dec;
+      return `${n.toLocaleString(undefined, { maximumFractionDigits: dec })} ${tx.tokenTicker || 'tok'}`;
+    }
+  }
+  if (tx.amountSats) {
+    const sats = Number(tx.amountSats);
+    return `${(sats / 1e8).toLocaleString(undefined, { maximumFractionDigits: 8 })} BTC`;
+  }
+  return tx.valueUsd ? `$${tx.valueUsd.toFixed(2)}` : '–';
+}
+
+function dirChip(d) { return `<span class="chip ${d}">${d === 'incoming' ? '↓ in' : d === 'outgoing' ? '↑ out' : '⇄ internal'}</span>`; }
+function statusChip(s) { return `<span class="chip ${s}">${s}</span>`; }
+function srcChip(s) { return `<span class="chip ${s}">${s}</span>`; }
+
+const TYPE_LABELS = {
+  spark_to_spark: 'Spark → Spark',
+  token_transfer: 'Token',
+  token_multi_transfer: 'Token multi',
+  lightning_to_spark: 'Lightning in',
+  spark_to_lightning: 'Lightning out',
+  bitcoin_to_spark: 'BTC deposit',
+  spark_to_bitcoin: 'BTC withdraw',
+  token_mint: 'Mint',
+  token_burn: 'Burn',
+  token_create: 'Create',
+};
+
+function renderAddresses() {
+  const list = $('addr-list');
+  const sel = $('f-address');
+  list.innerHTML = '';
+  sel.innerHTML = '<option value="">all addresses</option>';
+  for (const a of addresses) {
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <div class="addr-main">
+        <div class="addr-label">${a.label ? escapeHtml(a.label) : '<span class="muted">no label</span>'}</div>
+        <div class="addr-hash">${shorten(a.display, 12, 8)}</div>
+      </div>
+      <span class="count">${a.txCount} tx</span>
+      <button class="danger" data-del="${a.id}">✕</button>`;
+    li.querySelector('[data-del]').onclick = async () => {
+      if (!confirm('Stop watching this address? Its stored transactions will be deleted.')) return;
+      await api(`/api/addresses/${encodeURIComponent(a.address)}`, { method: 'DELETE' });
+      await loadAddresses(); await loadTx();
+    };
+    list.appendChild(li);
+    const opt = document.createElement('option');
+    opt.value = a.address;
+    opt.textContent = (a.label ? `${a.label} · ` : '') + shorten(a.display, 10, 6);
+    sel.appendChild(opt);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderTxs(txs) {
+  const body = $('tx-body');
+  body.innerHTML = '';
+  for (const tx of txs) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="muted" style="white-space:nowrap">${fmtTime(tx.txTime)}</td>
+      <td class="mono">${shorten(tx.address, 8, 6)}</td>
+      <td>${dirChip(tx.direction)}</td>
+      <td class="amount ${tx.direction}">${fmtAmount(tx)}</td>
+      <td class="muted">${TYPE_LABELS[tx.type] || tx.type}</td>
+      <td class="mono muted">${shorten(tx.direction === 'incoming' ? tx.fromIdentifier : tx.toIdentifier, 8, 6)}</td>
+      <td>${statusChip(tx.status)}</td>
+      <td>${srcChip(tx.source)}</td>`;
+    body.appendChild(tr);
+  }
+  if (txs.length === 0) {
+    body.innerHTML = '<tr><td colspan="8" class="muted">no transactions yet — live events appear as they happen</td></tr>';
+  }
+}
+
+async function loadStats() {
+  try {
+    const s = await api('/api/stats');
+    $('st-watched').textContent = s.watched;
+    $('st-txs').textContent = s.txs;
+    $('st-live').textContent = s.liveTxs;
+    $('st-hooks').textContent = s.webhooks;
+    $('net-label').textContent = s.network;
+    const on = s.feed.connected && s.feed.lastMessageAt && (Date.now() - new Date(s.feed.lastMessageAt) < 120000);
+    $('feed-dot').className = 'dot ' + (on ? 'on' : 'off');
+    $('feed-state').textContent = on
+      ? `live · last msg ${new Date(s.feed.lastMessageAt).toLocaleTimeString()}`
+      : 'waiting for feed…';
+  } catch (e) { /* silent */ }
+}
+
+async function loadAddresses() {
+  try {
+    const res = await api('/api/addresses');
+    addresses = res.data;
+    renderAddresses();
+    $('st-watched').textContent = addresses.length;
+  } catch (e) { /* silent */ }
+}
+
+async function loadTx() {
+  try {
+    const addr = $('f-address').value;
+    const dir = $('f-direction').value;
+    const type = $('f-type').value;
+    const qs = new URLSearchParams({ limit: '150' });
+    if (addr) qs.set('address', addr);
+    if (dir) qs.set('direction', dir);
+    if (type) qs.set('type', type);
+    const res = await api(`/api/transactions?${qs}`);
+    renderTxs(res.data);
+    $('tx-count').textContent = `${res.data.length} shown`;
+  } catch (e) { /* silent */ }
+}
+
+async function loadHooks() {
+  try {
+    const res = await api('/api/webhooks');
+    const box = $('hook-list');
+    box.innerHTML = '';
+    for (const w of res.data) {
+      const row = document.createElement('div');
+      row.className = 'wh-row';
+      row.innerHTML = `
+        <div class="wh-url">${escapeHtml(w.url)}</div>
+        <button class="ghost" data-test="${w.id}">test</button>
+        <button class="danger" data-del="${w.id}">✕</button>`;
+      row.querySelector('[data-test]').onclick = async () => {
+        const r = await api(`/api/webhooks/${w.id}/test`, { method: 'POST', body: '{}' });
+        toast(r.delivered ? 'test payload delivered' : 'delivery failed — check the URL');
+      };
+      row.querySelector('[data-del]').onclick = async () => {
+        await api(`/api/webhooks/${w.id}`, { method: 'DELETE' });
+        await loadHooks();
+      };
+      box.appendChild(row);
+    }
+    if (res.data.length === 0) box.innerHTML = '<div class="muted" style="padding:8px 0">no webhooks yet</div>';
+  } catch (e) { /* silent */ }
+}
+
+$('add-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const address = $('in-address').value.trim();
+  const label = $('in-label').value.trim() || null;
+  try {
+    const r = await api('/api/addresses', { method: 'POST', body: JSON.stringify({ address, label }) });
+    $('in-address').value = ''; $('in-label').value = '';
+    toast(`watching ${shorten(r.watched.display, 10, 6)} · backfilled ${r.backfill.inserted} txs`);
+    await loadAddresses(); await loadTx();
+  } catch (err) { toast(err.message); }
+};
+
+$('btn-add-hook').onclick = async () => {
+  const url = $('in-hook-url').value.trim();
+  const secret = $('in-hook-secret').value.trim() || null;
+  try {
+    await api('/api/webhooks', { method: 'POST', body: JSON.stringify({ url, secret }) });
+    $('in-hook-url').value = ''; $('in-hook-secret').value = '';
+    toast('webhook added');
+    await loadHooks();
+  } catch (err) { toast(err.message); }
+};
+
+$('btn-refresh').onclick = loadTx;
+$('btn-key').onclick = openKeyBox;
+$('btn-save-key').onclick = () => {
+  apiKey = $('in-apikey').value.trim();
+  localStorage.setItem('watcher_api_key', apiKey);
+  $('apikey-box').style.display = 'none';
+  loadAll();
+};
+
+if (!apiKey) openKeyBox();
+
+function loadAll() { loadStats(); loadAddresses(); loadTx(); loadHooks(); }
+loadAll();
+setInterval(loadStats, 5000);
+setInterval(() => { loadTx(); loadAddresses(); }, 10000);
+</script>
+</body>
+</html>

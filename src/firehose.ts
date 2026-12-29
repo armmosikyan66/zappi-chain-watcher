@@ -1,5 +1,6 @@
 import { Centrifuge } from 'centrifuge';
 import WebSocket from 'ws';
+import { parseData } from './feed-message.js';
 
 export type FirehoseOptions = {
   url: string;
@@ -25,7 +26,6 @@ export type SilenceWatch = {
 
 // Calls onSilent when no message arrived for silenceMs. Every message resets the clock.
 // After a fire, rearm() (or a later message) resets the clock so a later gap can fire again.
-// The clock starts when the watch starts, so a feed that never connects also triggers it.
 export function watchSilence(
   silenceMs: number,
   onSilent: (error: Error) => void,
@@ -50,16 +50,9 @@ export function watchSilence(
   };
 }
 
-// Publication data is a JSON string. Accept an object too.
-export function parseData(data: unknown): unknown {
-  if (typeof data !== 'string') return data;
-  try {
-    return JSON.parse(data);
-  } catch {
-    return null;
-  }
-}
-
+// Sparkscan transaction firehose: one catch-all Centrifugo channel.
+// The channel is /transaction/network/<NETWORK> with the UPPERCASE network
+// (lowercase subscribes fine but never publishes — verified live 2026-12-28).
 export function startFirehose(options: FirehoseOptions): Firehose {
   let connected = false;
   let lastMessage: number | null = null;
@@ -104,8 +97,6 @@ export function startFirehose(options: FirehoseOptions): Firehose {
 
   // A short disconnect is fine: centrifuge reconnects by itself. Silence for
   // silenceMs forces disconnect, connect and resubscribe, then re-arms the watch.
-  // /healthz uses the connected flag and lastMessageAt, so it stays 503 until a
-  // fresh publication.
   return {
     stop: () => {
       silence.stop();

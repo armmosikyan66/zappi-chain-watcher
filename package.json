@@ -1,7 +1,7 @@
 {
-  "name": "zappi-chain-watcher",
+  "name": "spark-address-watcher",
   "version": "1.0.0",
-  "description": "",
+  "description": "Self-hosted Spark address watcher: Sparkscan firehose in, per-address incoming/outgoing transactions + signed webhooks out. Like Alchemy Notify, for Spark.",
   "scripts": {
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "dev": "tsx watch --env-file=.env.local src/main.ts",
@@ -10,54 +10,35 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "peek": "tsx --env-file=.env.local scripts/peek-hints.ts",
-    "prepare": "husky",
-    "docker:env": "bash scripts/make-docker-env.sh",
-    "watch:up": "npm run docker:env && docker compose up -d --build",
-    "watch:down": "docker compose down",
-    "watch:logs": "docker compose logs -f"
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": ["spark", "sparkscan", "watcher", "bitcoin", "lightning", "webhook"],
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "private": true,
   "dependencies": {
-    "@sentry/node": "^11.25.0",
     "bech32": "^2.0.0",
-    "bullmq": "^6.7.13",
+    "better-sqlite3": "^12.6.0",
     "centrifuge": "^5.8.0",
-    "dotenv": "^18.0.10",
-    "ioredis": "^6.1.1",
-    "pg": "^8.23.1",
+    "express": "^5.2.1",
     "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.3.0",
-    "@commitlint/config-conventional": "^21.3.0",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
-    "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.2.0",
-    "husky": "^9.1.7",
     "jest": "^30.5.2",
-    "lint-staged": "^17.7.0",
     "prettier": "^3.10.2",
     "ts-jest": "^29.4.15",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
-  },
-  "lint-staged": {
-    "*.ts": [
-      "eslint --fix",
-      "prettier --write"
-    ]
+    "typescript": "^5.9.3"
   }
 }

@@ -105,8 +105,8 @@ All `/api/*` endpoints need `X-API-Key: <API_KEY>` (or `Authorization: Bearer`).
 | `POST` | `/api/listen` | `{"type":"lightning_to_spark"}` or `{"type":"token_transfer","tokenAddress":"btkn1…"}` | Enable one type. Token types require `tokenAddress` |
 | `DELETE` | `/api/listen` | `{"type":"lightning_to_spark"}` or type plus `tokenAddress` | Disable one type, or one type plus token |
 | `GET` | `/api/transactions` | `?address=&direction=incoming\|outgoing\|internal&type=&limit=&offset=` | Stored txs (both sources) |
-| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register webhook once. Secret is required |
-| `GET` | `/api/webhooks` | – | List |
+| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register webhook once. Secret is required. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
+| `GET` | `/api/webhooks` | – | `{ "webhooks": [ { "id", "url", "createdAt" } ], "data": [ ... ] }`. Nest does not read this list. The HMAC secret is stored for signing and is never returned |
 | `DELETE` | `/api/webhooks/{id}` | – | Remove |
 | `POST` | `/api/webhooks/{id}/test` | – | Fire a test payload |
 
@@ -176,7 +176,7 @@ live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 | `watched` | addresses (canonical bech32m key + as-entered + display `spark1…` form, label) |
 | `listen` | enabled event types and token addresses |
 | `transactions` | one row per (`id`, `status`, watched address), `direction`, amounts, `source` = `live`/`rest` |
-| `webhooks` / `deliveries` | registered URLs (+ required secrets) and delivery attempts log |
+| `webhooks` / `deliveries` | registered URLs and HMAC secrets (kept in SQLite for signing; API list/register responses omit the secret) and delivery attempts log |
 | `outbox` | durable webhook queue; pending rows survive restart |
 | `tokens` | token metadata cache (ticker/decimals) from REST `tokenMetadata` |
 

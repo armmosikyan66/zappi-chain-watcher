@@ -52,9 +52,9 @@ export type AppDeps = {
     limit: number;
     offset: number;
   }) => Array<Record<string, unknown>>;
-  addWebhook: (url: string, secret: string | null) => { id: number; url: string; secret: string | null; createdAt: string };
+  addWebhook: (url: string, secret: string | null) => { id: number; url: string; createdAt: string };
   removeWebhook: (id: number) => boolean;
-  listWebhooks: () => Array<{ id: number; url: string; secret: string | null; createdAt: string }>;
+  listWebhooks: () => Array<{ id: number; url: string; createdAt: string }>;
   listListen: () => ListenRow[];
   replaceListen: (entries: ListenEntry[]) => ListenRow[];
   enableListen: (entry: ListenEntry) => ListenRow;
@@ -185,17 +185,23 @@ export function buildApp(deps: AppDeps): express.Express {
     secret: z.string().min(16).max(200),
   });
 
+  const publicWebhook = (w: { id: number; url: string; createdAt: string }) => ({
+    id: w.id,
+    url: w.url,
+    createdAt: w.createdAt,
+  });
+
   app.post('/api/webhooks', (req, res) => {
     const parsed = webhookBody.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'bad request', issues: parsed.error.issues });
       return;
     }
-    res.status(201).json(deps.addWebhook(parsed.data.url, parsed.data.secret));
+    res.status(201).json(publicWebhook(deps.addWebhook(parsed.data.url, parsed.data.secret)));
   });
 
   app.get('/api/webhooks', (_req, res) => {
-    const webhooks = deps.listWebhooks();
+    const webhooks = deps.listWebhooks().map(publicWebhook);
     res.json({ webhooks, data: webhooks });
   });
 

@@ -103,10 +103,20 @@ describe('store', () => {
     try {
       const hook = store.addWebhook('https://example.com/hook', 's'.repeat(20));
       expect(hook.id).toBe(1);
+      expect(hook).toEqual({
+        id: 1,
+        url: 'https://example.com/hook',
+        createdAt: hook.createdAt,
+      });
+      expect(hook).not.toHaveProperty('secret');
+      expect(store.getWebhook(1)?.secret).toBe('s'.repeat(20));
       const again = store.addWebhook('https://example.com/hook', null);
       expect(again.id).toBe(1); // upsert, secret kept
+      expect(again).not.toHaveProperty('secret');
+      expect(store.getWebhook(1)?.secret).toBe('s'.repeat(20));
       store.logDelivery({ webhookId: 1, txId: 'tx1', ok: false, attempts: 3, lastError: 'HTTP 500' });
       expect(store.listWebhooks()).toHaveLength(1);
+      expect(store.listWebhooks()[0]).not.toHaveProperty('secret');
       expect(store.removeWebhook(1)).toBe(true);
       expect(store.removeWebhook(1)).toBe(false);
     } finally {

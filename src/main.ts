@@ -207,7 +207,7 @@ function main(): void {
   }) => enrich(store.listTransactions(f), store);
 
   const sendTestWebhook = async (webhookId: number): Promise<boolean> => {
-    const webhook = store.listWebhooks().find((w) => w.id === webhookId);
+    const webhook = store.getWebhook(webhookId);
     if (!webhook) return false;
     const { deliverWebhook } = await import('./webhooks.js');
     const payload: WebhookPayload = {

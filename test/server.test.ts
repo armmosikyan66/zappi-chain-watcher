@@ -1,6 +1,6 @@
 import request from 'node:http';
 import express from 'express';
-import { buildApp, startServer, type AppDeps } from '../src/server.js';
+import { buildApp, startServer, timingSafeEq, type AppDeps } from '../src/server.js';
 import type { Server } from 'node:http';
 
 const deps: AppDeps = {
@@ -111,6 +111,17 @@ describe('http surface', () => {
     expect(bearer.status).toBe(200);
   });
 
+  it('rejects API keys whose length differs from the configured key', async () => {
+    const short = await get('/api/stats', { 'x-api-key': 'short' });
+    expect(short.status).toBe(401);
+    const long = await get('/api/stats', {
+      'x-api-key': 'test-key-test-key-1234-and-then-some-more',
+    });
+    expect(long.status).toBe(401);
+    const sameLen = await get('/api/stats', { 'x-api-key': 'xxxx-key-test-key-1234' });
+    expect(sameLen.status).toBe(401);
+  });
+
   it('rejects a bad address add with 400', async () => {
     const req = request.request(
       `${base}/api/addresses`,
@@ -153,5 +164,14 @@ describe('http surface', () => {
 describe('express import', () => {
   it('buildApp returns an express app', () => {
     expect(typeof (buildApp(deps) as unknown as express.Express).listen).toBe('function');
+  });
+});
+
+describe('timingSafeEq', () => {
+  it('matches equal strings and rejects different lengths without throwing', () => {
+    expect(timingSafeEq('test-key-test-key-1234', 'test-key-test-key-1234')).toBe(true);
+    expect(timingSafeEq('short', 'test-key-test-key-1234')).toBe(false);
+    expect(timingSafeEq('test-key-test-key-1234-extra', 'test-key-test-key-1234')).toBe(false);
+    expect(timingSafeEq('', 'test-key-test-key-1234')).toBe(false);
   });
 });

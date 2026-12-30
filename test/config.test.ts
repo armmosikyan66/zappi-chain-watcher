@@ -13,7 +13,9 @@ describe('loadConfig', () => {
     expect(c.port).toBe(3100);
     expect(c.dbPath).toBe('./data/watcher.db');
     expect(c.backfillMaxPages).toBe(2);
+    expect(c.webhookTimeoutMs).toBe(10000);
     expect(c.debug).toBe(false);
+    expect('webhookAttempts' in c).toBe(false);
     expect(c.usdbTokenId).toBe(
       'btkn1xgrvjwey5ngcagvap2dzzvsy4uk8ua9x69k82dwvt5e7ef9drm9qztux87',
     );
@@ -40,5 +42,10 @@ describe('loadConfig', () => {
   it('rejects a bad ws url and bad network', () => {
     expect(() => loadConfig({ ...good, SPARKSCAN_WS_URL: 'https://nope' })).toThrow(/ws/);
     expect(() => loadConfig({ ...good, SPARK_NETWORK: 'DEVNET' })).toThrow(/SPARK_NETWORK/);
+  });
+
+  it('ignores unused WEBHOOK_ATTEMPTS', () => {
+    const c = loadConfig({ ...good, WEBHOOK_ATTEMPTS: '9' });
+    expect('webhookAttempts' in c).toBe(false);
   });
 });

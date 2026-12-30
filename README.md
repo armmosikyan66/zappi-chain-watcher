@@ -89,6 +89,9 @@ so the entrypoint can chown that mount, then runs the watcher as `node`.
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout |
 | `DEBUG` | unset | `1` = one console line per matched live transaction |
 
+Live delivery retries through the SQLite outbox until a 2xx. There is no
+`WEBHOOK_ATTEMPTS` cap; a leftover env value is ignored.
+
 ## API
 
 All `/api/*` endpoints need `X-API-Key: <API_KEY>` (or `Authorization: Bearer`).

@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -61,10 +62,12 @@ export type AppDeps = {
   disableListen: (f: { type: string; tokenAddress: string | null }) => number;
 };
 
-function timingSafeEq(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && ba.equals(bb);
+// Hash first so timingSafeEqual always compares 32 bytes. A length mismatch
+// must not return early: that would leak the configured API_KEY length.
+export function timingSafeEq(a: string, b: string): boolean {
+  const left = createHash('sha256').update(a).digest();
+  const right = createHash('sha256').update(b).digest();
+  return timingSafeEqual(left, right);
 }
 
 export function buildApp(deps: AppDeps): express.Express {

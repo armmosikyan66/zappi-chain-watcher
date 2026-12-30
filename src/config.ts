@@ -22,7 +22,6 @@ const schema = z.object({
   BACKFILL_DELAY_MS: z.coerce.number().int().nonnegative().default(400),
   SILENCE_MS: z.coerce.number().int().positive().default(60000),
   WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
-  WEBHOOK_ATTEMPTS: z.coerce.number().int().positive().default(3),
   DEBUG: z.string().optional().transform(toUndefinedIfEmpty),
   USDB_TOKEN_IDENTIFIER: z.string().min(1).optional(),
 });
@@ -39,7 +38,6 @@ export type Config = {
   backfillDelayMs: number;
   silenceMs: number;
   webhookTimeoutMs: number;
-  webhookAttempts: number;
   debug: boolean;
   usdbTokenId: string;
 };
@@ -67,7 +65,6 @@ export function loadConfig(
     backfillDelayMs: e.BACKFILL_DELAY_MS,
     silenceMs: e.SILENCE_MS,
     webhookTimeoutMs: e.WEBHOOK_TIMEOUT_MS,
-    webhookAttempts: e.WEBHOOK_ATTEMPTS,
     debug: e.DEBUG === '1',
     usdbTokenId: e.USDB_TOKEN_IDENTIFIER ?? MAINNET_USDB_TOKEN_IDENTIFIER,
   };

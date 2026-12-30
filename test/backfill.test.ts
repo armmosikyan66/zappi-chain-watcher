@@ -206,6 +206,91 @@ describe('backfillAddress', () => {
     }
   });
 
+  it('skips REST rows that omit status or direction instead of inventing defaults', async () => {
+    const store = createStore(join(mkdtempSync(join(tmpdir(), 'bf-omit-')), 't.db'));
+    try {
+      const canonical = canonicalKey(A_SPARK, null, 'MAINNET')!;
+      const w = store.addWatched({ canonical, address: A_SPARK, display: A_SPARK, label: null });
+      const page = {
+        meta: { totalItems: 7 },
+        data: [
+          restTx({ id: 'kept', status: 'sent', direction: 'outgoing' }),
+          restTx({ id: 'no-status', status: undefined }),
+          restTx({ id: 'null-status', status: null }),
+          restTx({ id: 'blank-status', status: '  ' }),
+          restTx({ id: 'no-direction', direction: undefined }),
+          restTx({ id: 'null-direction', direction: null }),
+          restTx({ id: 'unknown-direction', direction: 'sideways' }),
+        ],
+      };
+      const result = await backfillAddress(store, w.id, A_SPARK, {
+        apiUrl: 'https://api.sparkscan.io',
+        network: 'MAINNET',
+        pageSize: 10,
+        maxPages: 1,
+        delayMs: 0,
+        fetchFn: mockFetch([page]),
+      });
+      expect(result.fetched).toBe(7);
+      expect(result.inserted).toBe(1);
+      const rows = store.listTransactions({ addressId: w.id, limit: 10, offset: 0 });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.id).toBe('kept');
+      expect(rows[0]?.status).toBe('sent');
+      expect(rows[0]?.direction).toBe('outgoing');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('lets a later live sighting insert after REST skipped a row with missing status', async () => {
+    const store = createStore(join(mkdtempSync(join(tmpdir(), 'bf-live-')), 't.db'));
+    try {
+      const canonical = canonicalKey(A_SPARK, null, 'MAINNET')!;
+      const w = store.addWatched({ canonical, address: A_SPARK, display: A_SPARK, label: null });
+      const page = {
+        meta: { totalItems: 1 },
+        data: [restTx({ id: 'live-later', status: undefined, direction: undefined })],
+      };
+      const result = await backfillAddress(store, w.id, A_SPARK, {
+        apiUrl: 'https://api.sparkscan.io',
+        network: 'MAINNET',
+        pageSize: 10,
+        maxPages: 1,
+        delayMs: 0,
+        fetchFn: mockFetch([page]),
+      });
+      expect(result.inserted).toBe(0);
+      expect(store.listTransactions({ addressId: w.id, limit: 10, offset: 0 })).toHaveLength(0);
+
+      expect(
+        store.insertTx({
+          id: 'live-later',
+          status: 'confirmed',
+          addressId: w.id,
+          direction: 'incoming',
+          type: 'spark_to_spark',
+          amountSats: '720',
+          tokenAddress: null,
+          tokenAmount: null,
+          tokenDecimals: null,
+          valueUsd: null,
+          fromIdentifier: 'sp1counterparty',
+          toIdentifier: A_SPARK,
+          bitcoinTxid: null,
+          txTime: '2025-09-18T04:39:57.746Z',
+          source: 'live',
+        }),
+      ).toBe(true);
+      const rows = store.listTransactions({ addressId: w.id, limit: 10, offset: 0 });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.source).toBe('live');
+      expect(rows[0]?.status).toBe('confirmed');
+    } finally {
+      store.close();
+    }
+  });
+
   it('gives up quietly on network errors and HTTP errors', async () => {
     const store = createStore(join(mkdtempSync(join(tmpdir(), 'bf3-')), 't.db'));
     try {

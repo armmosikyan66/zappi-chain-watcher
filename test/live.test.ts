@@ -200,6 +200,52 @@ describe('live after REST', () => {
       store.close();
     }
   });
+
+  it('notifies when live sees a transfer REST skipped for missing status', async () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const w = watch(store);
+      const fetchFn = (async () =>
+        new Response(
+          JSON.stringify({
+            meta: { totalItems: 1 },
+            data: [
+              {
+                id: 'tx-race',
+                type: 'spark_transfer',
+                direction: 'incoming',
+                counterparty: { identifier: FROM_SPARK },
+                amountSats: 1000,
+                createdAt: '2026-12-30T12:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as unknown as typeof fetch;
+
+      const result = await backfillAddress(store, w.id, A_SPARK, {
+        apiUrl: 'https://api.sparkscan.io',
+        network: 'MAINNET',
+        pageSize: 100,
+        maxPages: 1,
+        delayMs: 0,
+        fetchFn,
+      });
+      expect(result.inserted).toBe(0);
+      expect(store.getTx('tx-race', 'confirmed', w.id)).toBeNull();
+      expect(store.listOutbox()).toHaveLength(0);
+
+      sight(store, liveTx());
+      const rows = store.listOutbox();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.txId).toBe('tx-race');
+      expect(rows[0]!.status).toBe('confirmed');
+      expect(store.getTx('tx-race', 'confirmed', w.id)?.source).toBe('live');
+    } finally {
+      store.close();
+    }
+  });
 });
 
 describe('private live sightings', () => {

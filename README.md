@@ -24,7 +24,7 @@ enough). Keep **one replica**.
 | Live feed | `wss://updates.sparkscan.io/connection/websocket` — Centrifugo protocol, subscription `/transaction/network/MAINNET` (network **uppercase**; lowercase subscribes but never publishes), no auth token. Client: official [`centrifuge`](https://www.npmjs.com/package/centrifuge) npm package. |
 | Message shape | Publication `data` is a JSON **string**; fields: `id, network, type, status, amount_sats, token_amount, token_address, from_identifier/pubkey, to_identifier/pubkey, bitcoin_txid, is_private, updated_at, expired_time, processed_at`. |
 | Tx types kept | Default listen set: `spark_to_spark`, plus `token_transfer` and `token_multi_transfer` only when `tokenAddress` is USDB (`USDB_TOKEN_IDENTIFIER`). Lightning, L1, mint, burn, create, other tokens, and unknown future types stay dropped until a listen row enables them. A token type with no `tokenAddress` does not mean any token. |
-| REST backfill | `GET https://api.sparkscan.io/v1/address/{addr}/transactions?network=MAINNET&limit=&offset=` — free, no key, ~1000 req/day per Sparkscan ToS. Returns `direction`, `counterparty`, `valueUsd` and inline `tokenMetadata` (ticker/decimals). Backfill uses the same listen-set filter. REST rows (`source=rest`) do not fire webhooks. |
+| REST backfill | `GET https://api.sparkscan.io/v1/address/{addr}/transactions?network=MAINNET&limit=&offset=` — free, no key, ~1000 req/day per Sparkscan ToS. Returns `direction`, `counterparty`, `valueUsd` and inline `tokenMetadata` (ticker/decimals). Backfill uses the same listen-set filter. REST rows that omit `status` or `direction` are skipped instead of stored as `confirmed`/`incoming`. REST rows (`source=rest`) do not fire webhooks. |
 | Address quirk | The feed uses the legacy `sp1…` HRP; wallets/explorer use `spark1…`. Both bech32m encodings share the same data part, so every identifier/pubkey is normalized via `bech32m` before matching (also derives addresses from 33-byte pubkeys). Same approach as zappi-chain-watcher. |
 
 ## Pipeline
@@ -36,7 +36,7 @@ Sparkscan firehose ──> firehose.ts ──> feed-message.ts ──> listen se
                          watchdog)                                             direction)          │
                                                                                                    ├─> outbox ──> webhooks.ts ──> your URLs
                                                                                                    │    (timestamped HMAC,
-                                                                                                   │     retry until 2xx)
+                                                                                                   │     401 retry, 400 drop)
                                                                                                    └─> API + mini UI
 Backfill on first register: REST /v1/address/{addr}/transactions ──> listen set ──> store.ts (source='rest', silent)
 ```
@@ -112,10 +112,10 @@ limit. `/healthz` stays unauthenticated.
 | `POST` | `/api/listen` | `{"type":"lightning_to_spark"}` or `{"type":"token_transfer","tokenAddress":"btkn1…"}` | Enable one type. Token types require `tokenAddress` |
 | `DELETE` | `/api/listen` | `{"type":"lightning_to_spark"}` or type plus `tokenAddress` | Disable one type, or one type plus token |
 | `GET` | `/api/transactions` | `?address=&direction=incoming\|outgoing\|internal&type=&limit=&offset=` | Stored txs (both sources) |
-| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register a webhook, or replace the stored HMAC secret when the URL already exists. Secret is required and must be 16+ characters. URL must be public `https`, not loopback, link-local, private, CGNAT, or metadata. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
+| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register a webhook. If the URL already exists, replace the stored HMAC secret (secret rotation). Secret is required and must be 16+ characters. URL policy is below. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
 | `GET` | `/api/webhooks` | – | `{ "webhooks": [ { "id", "url", "createdAt" } ], "data": [ ... ] }`. Nest does not read this list. The HMAC secret is stored for signing and is never returned |
 | `DELETE` | `/api/webhooks/{id}` | – | Remove |
-| `POST` | `/api/webhooks/{id}/test` | – | Fire a test payload |
+| `POST` | `/api/webhooks/{id}/test` | – | Fire a test payload. Same URL policy and redirect refusal as live delivery |
 
 Listen-set writes reload the in-memory set immediately. Enabling or disabling a
 type does not require a process restart.
@@ -123,6 +123,19 @@ type does not require a process restart.
 `direction=internal` on a stored row or webhook means **one watched address
 sent to itself**. When watched A pays watched B, the watcher stores and emits
 A `outgoing` and B `incoming`.
+
+### Webhook registration and URL policy
+
+`POST /api/webhooks` stores the URL and HMAC secret. A second POST for the same
+URL overwrites the secret when the new value is 16+ characters. Register and
+list responses never include the secret.
+
+Webhook URLs must be public `https`. The watcher rejects loopback, link-local,
+RFC1918 private, unique-local, CGNAT `100.64.0.0/10`, and cloud metadata hosts,
+including after DNS resolve. Set `WEBHOOK_ALLOW_LOCAL_HTTP=1` only for local
+dev to allow `http://` loopback. Delivery and `POST /api/webhooks/{id}/test`
+resolve the host again at send time, refuse a blocked address, and do not
+follow redirects. A 3xx is a failed delivery.
 
 ## Webhook payload
 
@@ -164,7 +177,9 @@ node scripts/webhook-receiver.mjs my-secret-16chars   # listens on :3999, verifi
 
 Notifications fire for **new** live events only (`id:status` per address), so
 status transitions (`sent` → `confirmed`) notify again. REST backfill does not
-notify. A live row marked `is_private` is stored and does not enqueue a webhook;
+notify historical rows. If REST already stored the same `(id, status, address)`
+during first register, the later live sighting still enqueues that webhook
+once. A live row marked `is_private` is stored and does not enqueue a webhook;
 Nest catch-up remains the backstop.
 
 ## Delivery retries
@@ -174,12 +189,12 @@ live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 
 - **2xx** marks the row delivered
 - **401**, **503**, other 5xx, timeout, and network errors stay pending with backoff
-- **401** retries for 24 hours from the outbox row's created time, then drops so a permanently wrong secret cannot pin the queue
+- **401** retries for 24 hours from the outbox row's created time, then drops so a permanently wrong secret cannot pin the queue. Nest timestamp skew is a 401 and is retried the same way
 - **400** drops and logs
 - **3xx** is a failed delivery; redirects are not followed
 - pending rows resume after watcher restart
 - the webhook host is resolved again at send time; a blocked address drops the row
-- replacing a webhook secret moves that webhook's dropped `HTTP 401` rows back to pending
+- replacing a webhook secret (secret rotation) signs later deliveries with the new secret and moves that webhook's dropped `HTTP 401` rows back to pending
 
 ## Storage (SQLite)
 

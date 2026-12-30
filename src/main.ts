@@ -1,19 +1,14 @@
 import { loadConfig, type Config } from './config.js';
 import { createStore, type Store, type StoredTx } from './store.js';
-import { matchesListenSet, type ListenEntry, type ListenRow } from './listen.js';
+import { type ListenEntry, type ListenRow } from './listen.js';
 import { type Network } from './address.js';
 import { registerAddress, unregisterAddress } from './addresses.js';
 import { startFirehose, type Firehose } from './firehose.js';
 import { normalizeFeedMessage, type NormalizedTx } from './feed-message.js';
-import { matchTransaction } from './matcher.js';
+import { handleLiveTransaction } from './live.js';
 import { backfillAddress, cacheTokenMetadata } from './backfill.js';
 import { buildApp, startServer } from './server.js';
-import {
-  buildLiveTransactionPayload,
-  enqueueLiveDeliveries,
-  startOutboxWorker,
-  type WebhookPayload,
-} from './webhooks.js';
+import { startOutboxWorker, type WebhookPayload } from './webhooks.js';
 import type { Server } from 'node:http';
 
 const debug = (config: Config) => config.debug;
@@ -73,49 +68,13 @@ function main(): void {
 
   // ---- live feed pipeline ----
   const onLiveTransaction = (tx: NormalizedTx): void => {
-    if (!matchesListenSet(tx.type, tx.tokenAddress, listenSet)) return;
-    const matches = matchTransaction(tx, watchedMap, network);
-    if (matches.length === 0) return;
-    const newFor: string[] = [];
-    for (const match of matches) {
-      const inserted = store.insertTx({
-        id: tx.id,
-        status: tx.status,
-        addressId: match.addressId,
-        direction: match.direction,
-        type: tx.type,
-        amountSats: tx.amountSats,
-        tokenAddress: tx.tokenAddress,
-        tokenAmount: tx.tokenAmount,
-        tokenDecimals: tx.tokenAddress
-          ? (store.getToken(tx.tokenAddress)?.decimals ?? null)
-          : null,
-        valueUsd: null,
-        fromIdentifier: tx.fromIdentifier,
-        toIdentifier: tx.toIdentifier,
-        bitcoinTxid: tx.bitcoinTxid,
-        txTime: tx.updatedAt ?? tx.processedAt,
-        source: 'live',
-      });
-      const watched = store.getWatched(match.canonical);
-      if (!watched) continue;
-      if (inserted) newFor.push(watched.display);
-      // Notify only on first sight of an id:status pair for that address.
-      // REST backfill never reaches this path, so source=rest stays silent.
-      if (inserted && store.listWebhooks().length > 0) {
-        const payload: WebhookPayload = buildLiveTransactionPayload({
-          network: config.network,
-          address: watched.display,
-          direction: match.direction,
-          tx,
-        });
-        enqueueLiveDeliveries(store, payload, {
-          txId: tx.id,
-          status: tx.status,
-          address: watched.display,
-        });
-      }
-    }
+    const { newFor } = handleLiveTransaction({
+      store,
+      tx,
+      watchedMap,
+      listenSet,
+      network,
+    });
     if (debug(config) && newFor.length > 0) console.log(describeTx(tx, newFor));
   };
 

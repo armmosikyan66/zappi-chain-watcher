@@ -109,7 +109,7 @@ All `/api/*` endpoints need `X-API-Key: <API_KEY>` (or `Authorization: Bearer`).
 | `POST` | `/api/listen` | `{"type":"lightning_to_spark"}` or `{"type":"token_transfer","tokenAddress":"btkn1…"}` | Enable one type. Token types require `tokenAddress` |
 | `DELETE` | `/api/listen` | `{"type":"lightning_to_spark"}` or type plus `tokenAddress` | Disable one type, or one type plus token |
 | `GET` | `/api/transactions` | `?address=&direction=incoming\|outgoing\|internal&type=&limit=&offset=` | Stored txs (both sources) |
-| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register webhook once. Secret is required. URL must be public `https`, not loopback, link-local, private, CGNAT, or metadata. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
+| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register a webhook, or replace the stored HMAC secret when the URL already exists. Secret is required and must be 16+ characters. URL must be public `https`, not loopback, link-local, private, CGNAT, or metadata. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
 | `GET` | `/api/webhooks` | – | `{ "webhooks": [ { "id", "url", "createdAt" } ], "data": [ ... ] }`. Nest does not read this list. The HMAC secret is stored for signing and is never returned |
 | `DELETE` | `/api/webhooks/{id}` | – | Remove |
 | `POST` | `/api/webhooks/{id}/test` | – | Fire a test payload |
@@ -169,11 +169,13 @@ Live deliveries go through a durable SQLite outbox. One row is written per new
 live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 
 - **2xx** marks the row delivered
-- **503**, other 5xx, timeout, and network errors stay pending with backoff
-- **401** and **400** drop and log
+- **401**, **503**, other 5xx, timeout, and network errors stay pending with backoff
+- **401** retries for 24 hours from the outbox row's created time, then drops so a permanently wrong secret cannot pin the queue
+- **400** drops and logs
 - **3xx** is a failed delivery; redirects are not followed
 - pending rows resume after watcher restart
 - the webhook host is resolved again at send time; a blocked address drops the row
+- replacing a webhook secret moves that webhook's dropped `HTTP 401` rows back to pending
 
 ## Storage (SQLite)
 

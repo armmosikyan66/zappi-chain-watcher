@@ -265,7 +265,17 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
 
   const insertWebhookStmt = db.prepare(
     `INSERT INTO webhooks (url, secret, created_at) VALUES (?, ?, ?)
-     ON CONFLICT(url) DO UPDATE SET secret = COALESCE(secret, excluded.secret)`,
+     ON CONFLICT(url) DO UPDATE SET secret = CASE
+       WHEN excluded.secret IS NOT NULL AND length(excluded.secret) >= 16
+         THEN excluded.secret
+       ELSE webhooks.secret
+     END`,
+  );
+  const getWebhookByUrlStmt = db.prepare('SELECT * FROM webhooks WHERE url = ?');
+  const requeueDropped401Stmt = db.prepare(
+    `UPDATE outbox
+     SET state = 'pending', attempts = 0, next_attempt_at = ?, updated_at = ?
+     WHERE webhook_id = ? AND state = 'dropped' AND last_error = 'HTTP 401'`,
   );
   const deleteWebhookStmt = db.prepare('DELETE FROM webhooks WHERE id = ?');
   const listWebhooksStmt = db.prepare('SELECT * FROM webhooks ORDER BY created_at DESC');
@@ -496,11 +506,23 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
       return row.t;
     },
     addWebhook(url, secret) {
-      insertWebhookStmt.run(url, secret, now());
-      const row = db
-        .prepare('SELECT * FROM webhooks WHERE url = ?')
-        .get(url) as Record<string, unknown>;
-      return rowToPublicWebhook(row);
+      const existing = getWebhookByUrlStmt.get(url) as
+        | Record<string, unknown>
+        | undefined;
+      const previousSecret = existing
+        ? ((existing.secret as string | null) ?? null)
+        : null;
+      const ts = now();
+      const apply = db.transaction(() => {
+        insertWebhookStmt.run(url, secret, ts);
+        const row = getWebhookByUrlStmt.get(url) as Record<string, unknown>;
+        const storedSecret = (row.secret as string | null) ?? null;
+        if (existing && storedSecret !== previousSecret) {
+          requeueDropped401Stmt.run(ts, ts, row.id as number);
+        }
+        return row;
+      });
+      return rowToPublicWebhook(apply());
     },
     removeWebhook(id) {
       return deleteWebhookStmt.run(id).changes > 0;

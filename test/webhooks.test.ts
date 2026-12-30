@@ -7,6 +7,7 @@ import {
   classifyWebhookStatus,
   deliverWebhook,
   enqueueLiveDeliveries,
+  OUTBOX_401_RETRY_MS,
   processOutbox,
   signPayload,
   verifySignature,
@@ -107,11 +108,11 @@ describe('signature', () => {
 });
 
 describe('classifyWebhookStatus', () => {
-  it('delivers 2xx, drops 400/401, retries 503 and 5xx', () => {
+  it('delivers 2xx, drops 400, retries 401, 503 and 5xx', () => {
     expect(classifyWebhookStatus(200)).toBe('delivered');
     expect(classifyWebhookStatus(204)).toBe('delivered');
     expect(classifyWebhookStatus(400)).toBe('dropped');
-    expect(classifyWebhookStatus(401)).toBe('dropped');
+    expect(classifyWebhookStatus(401)).toBe('retry');
     expect(classifyWebhookStatus(503)).toBe('retry');
     expect(classifyWebhookStatus(500)).toBe('retry');
   });
@@ -225,7 +226,7 @@ describe('webhook outbox', () => {
     }
   });
 
-  it('marks 2xx delivered and drops 401 and 400', async () => {
+  it('marks 2xx delivered, keeps 401 pending, and drops 400', async () => {
     const store = tmpStore();
     try {
       store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
@@ -253,6 +254,13 @@ describe('webhook outbox', () => {
         webhookUrlPolicy,
         fetchFn: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch,
       });
+      const pending401 = store.listOutbox('pending');
+      expect(pending401).toHaveLength(1);
+      expect(pending401[0]!.txId).toBe('tx-401');
+      expect(pending401[0]!.attempts).toBe(1);
+      expect(pending401[0]!.lastError).toBe('HTTP 401');
+      expect(store.listDueOutbox(new Date().toISOString())).toHaveLength(0);
+
       enqueueLiveDeliveries(store, payload, {
         txId: 'tx-400',
         status: 'sent',
@@ -264,8 +272,122 @@ describe('webhook outbox', () => {
         webhookUrlPolicy,
         fetchFn: (async () => new Response('bad', { status: 400 })) as unknown as typeof fetch,
       });
-      expect(store.listOutbox('dropped')).toHaveLength(2);
+      expect(store.listOutbox('dropped')).toHaveLength(1);
+      expect(store.listOutbox('dropped')[0]!.lastError).toBe('HTTP 400');
+      expect(store.listOutbox('pending')).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('drops a 401 after the retry cap so a wrong secret cannot pin the outbox', async () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-401-cap',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      const later = () => new Date(Date.now() + OUTBOX_401_RETRY_MS + 1000);
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy,
+        now: later,
+        fetchFn: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch,
+      });
+      expect(store.listOutbox('dropped')).toHaveLength(1);
+      expect(store.listOutbox('dropped')[0]!.lastError).toBe('HTTP 401');
       expect(store.listOutbox('pending')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('signs the next delivery with a re-POSTed secret', async () => {
+    const store = tmpStore();
+    const seen: Array<{ headers: Record<string, string>; body: string }> = [];
+    try {
+      store.addWebhook('https://receiver.example/hook', 'oldsecret-oldsecret');
+      const rotated = store.addWebhook(
+        'https://receiver.example/hook',
+        'newsecret-newsecret',
+      );
+      expect(rotated).not.toHaveProperty('secret');
+      expect(store.getWebhook(rotated.id)?.secret).toBe('newsecret-newsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-rotate',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy,
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          seen.push({
+            headers: (init?.headers ?? {}) as Record<string, string>,
+            body: String(init?.body),
+          });
+          return new Response('ok', { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+      expect(seen).toHaveLength(1);
+      const timestamp = seen[0]!.headers['x-watcher-timestamp']!;
+      expect(seen[0]!.headers['x-watcher-signature']).toBe(
+        signPayload('newsecret-newsecret', timestamp, seen[0]!.body),
+      );
+      expect(seen[0]!.headers['x-watcher-signature']).not.toBe(
+        signPayload('oldsecret-oldsecret', timestamp, seen[0]!.body),
+      );
+      expect(store.listOutbox('delivered')).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('requeues a dropped 401 row after the webhook secret changes', async () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'oldsecret-oldsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-401-requeue',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy,
+        now: () => new Date(Date.now() + OUTBOX_401_RETRY_MS + 1000),
+        fetchFn: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch,
+      });
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-400-stay',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy,
+        fetchFn: (async () => new Response('bad', { status: 400 })) as unknown as typeof fetch,
+      });
+      expect(store.listOutbox('dropped')).toHaveLength(2);
+
+      store.addWebhook('https://receiver.example/hook', 'oldsecret-oldsecret');
+      expect(
+        store.listOutbox('dropped').filter((row) => row.lastError === 'HTTP 401'),
+      ).toHaveLength(1);
+
+      store.addWebhook('https://receiver.example/hook', 'newsecret-newsecret');
+      const pending = store.listOutbox('pending');
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.txId).toBe('tx-401-requeue');
+      expect(pending[0]!.lastError).toBe('HTTP 401');
+      expect(store.listOutbox('dropped')).toHaveLength(1);
+      expect(store.listOutbox('dropped')[0]!.lastError).toBe('HTTP 400');
     } finally {
       store.close();
     }

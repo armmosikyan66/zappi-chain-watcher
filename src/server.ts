@@ -17,6 +17,12 @@ import {
   WebhookUrlRejected,
   type WebhookUrlPolicy,
 } from './webhook-url.js';
+import {
+  clientKey,
+  createAuthFailLimiter,
+  DEFAULT_AUTH_FAIL_LIMIT,
+  type AuthFailLimit,
+} from './auth-limit.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -66,6 +72,7 @@ export type AppDeps = {
   enableListen: (entry: ListenEntry) => ListenRow;
   disableListen: (f: { type: string; tokenAddress: string | null }) => number;
   webhookUrlPolicy?: WebhookUrlPolicy;
+  authFailLimit?: AuthFailLimit;
 };
 
 // Hash first so timingSafeEqual always compares 32 bytes. A length mismatch
@@ -81,15 +88,25 @@ export function buildApp(deps: AppDeps): express.Express {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
+  const authFails = createAuthFailLimiter(deps.authFailLimit ?? DEFAULT_AUTH_FAIL_LIMIT);
+
   // API key for /api/*. Accepts X-API-Key or Authorization: Bearer <key>.
+  // Failed keys are counted per client. The presented key is never logged.
   app.use('/api', (req, res, next) => {
+    const client = clientKey(req.socket.remoteAddress);
     const header =
       (req.header('x-api-key') ?? '') ||
       (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
     if (!header || !timingSafeEq(header, deps.apiKey)) {
+      if (authFails.isLimited(client)) {
+        res.status(429).json({ error: 'too many requests' });
+        return;
+      }
+      authFails.recordFailure(client);
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
+    authFails.recordSuccess(client);
     next();
   });
 

@@ -81,6 +81,21 @@ function restTypeToLive(type: string, direction: string | null): string {
   return base;
 }
 
+const REST_DIRECTIONS = new Set<Direction>(['incoming', 'outgoing', 'internal']);
+
+// Sparkscan sometimes omits these. Inventing incoming/confirmed would occupy
+// the live (id, status, address) key and hide a later live sighting.
+function restDirection(value: string | null | undefined): Direction | null {
+  if (value === null || value === undefined) return null;
+  return REST_DIRECTIONS.has(value as Direction) ? (value as Direction) : null;
+}
+
+function restStatus(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const status = value.trim();
+  return status.length > 0 ? status : null;
+}
+
 async function getJson(
   url: string,
   fetchFn: typeof fetch,
@@ -160,7 +175,9 @@ function insertRestTx(
   const parsed = restTxSchema.safeParse(item);
   if (!parsed.success) return false;
   const tx = parsed.data;
-  const direction: Direction = tx.direction === 'incoming' ? 'incoming' : tx.direction === 'outgoing' ? 'outgoing' : 'incoming';
+  const direction = restDirection(tx.direction);
+  const status = restStatus(tx.status);
+  if (direction === null || status === null) return false;
   const type = restTypeToLive(tx.type, direction);
 
   // Token metadata rides along in the REST row: cache it and use its address.
@@ -197,7 +214,7 @@ function insertRestTx(
 
   const insert: TxInsert = {
     id: tx.id,
-    status: tx.status ?? 'confirmed',
+    status,
     addressId,
     direction,
     type,

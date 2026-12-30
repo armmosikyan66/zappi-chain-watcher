@@ -1,6 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { NormalizedTx } from './feed-message.js';
 import type { Direction, OutboxRow, Store, Webhook } from './store.js';
+import {
+  assertSafeWebhookUrl,
+  WebhookUrlRejected,
+  type WebhookUrlPolicy,
+} from './webhook-url.js';
 
 export type WebhookPayload = {
   v: 1;
@@ -68,6 +73,7 @@ export type DispatcherOptions = {
   timeoutMs: number;
   attempts: number;
   fetchFn?: typeof fetch;
+  webhookUrlPolicy?: WebhookUrlPolicy;
   onDone?: (webhookId: number, txId: string, ok: boolean, error: string | null) => void;
 };
 
@@ -75,6 +81,7 @@ export type OutboxWorkerOptions = {
   store: Store;
   timeoutMs: number;
   fetchFn?: typeof fetch;
+  webhookUrlPolicy?: WebhookUrlPolicy;
   intervalMs?: number;
   now?: () => Date;
 };
@@ -94,13 +101,17 @@ export function classifyWebhookStatus(
   return 'retry';
 }
 
+const defaultWebhookUrlPolicy: WebhookUrlPolicy = { allowLocalHttp: false };
+
 async function postOnce(
   url: string,
   body: string,
   headers: Record<string, string>,
   timeoutMs: number,
   fetchFn: typeof fetch,
+  policy: WebhookUrlPolicy,
 ): Promise<number> {
+  await assertSafeWebhookUrl(url, policy);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -109,6 +120,7 @@ async function postOnce(
       body,
       headers: { 'content-type': 'application/json', ...headers },
       signal: controller.signal,
+      redirect: 'manual',
     });
     return res.status;
   } finally {
@@ -139,6 +151,7 @@ export async function deliverWebhook(
   options: DispatcherOptions,
 ): Promise<boolean> {
   const fetchFn = options.fetchFn ?? fetch;
+  const policy = options.webhookUrlPolicy ?? defaultWebhookUrlPolicy;
   const body = JSON.stringify(payload);
   const headers = webhookHeaders(
     webhook,
@@ -161,7 +174,14 @@ export async function deliverWebhook(
   let lastError: string | null = null;
   for (let attempt = 1; attempt <= options.attempts; attempt++) {
     try {
-      const status = await postOnce(webhook.url, body, headers, options.timeoutMs, fetchFn);
+      const status = await postOnce(
+        webhook.url,
+        body,
+        headers,
+        options.timeoutMs,
+        fetchFn,
+        policy,
+      );
       if (status >= 200 && status < 300) {
         options.store.logDelivery({
           webhookId: webhook.id,
@@ -219,6 +239,7 @@ async function deliverOutboxRow(
   timeoutMs: number,
   fetchFn: typeof fetch,
   now: () => Date,
+  policy: WebhookUrlPolicy,
 ): Promise<void> {
   const webhook = store.getWebhook(row.webhookId);
   if (!webhook) {
@@ -260,7 +281,14 @@ async function deliverOutboxRow(
     return;
   }
   try {
-    const status = await postOnce(webhook.url, row.payload, headers, timeoutMs, fetchFn);
+    const status = await postOnce(
+      webhook.url,
+      row.payload,
+      headers,
+      timeoutMs,
+      fetchFn,
+      policy,
+    );
     const outcome = classifyWebhookStatus(status);
     if (outcome === 'delivered') {
       store.markOutboxDelivered(row.id);
@@ -290,6 +318,17 @@ async function deliverOutboxRow(
     store.markOutboxRetry(row.id, error, next);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof WebhookUrlRejected && !error.retryable) {
+      store.markOutboxDropped(row.id, message);
+      store.logDelivery({
+        webhookId: webhook.id,
+        txId: row.txId,
+        ok: false,
+        attempts: row.attempts + 1,
+        lastError: message,
+      });
+      return;
+    }
     const next = new Date(now().getTime() + outboxBackoffMs(row.attempts)).toISOString();
     store.markOutboxRetry(row.id, message, next);
   }
@@ -298,9 +337,10 @@ async function deliverOutboxRow(
 export async function processOutbox(options: OutboxWorkerOptions): Promise<number> {
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? (() => new Date());
+  const policy = options.webhookUrlPolicy ?? defaultWebhookUrlPolicy;
   const due = options.store.listDueOutbox(now().toISOString());
   for (const row of due) {
-    await deliverOutboxRow(options.store, row, options.timeoutMs, fetchFn, now);
+    await deliverOutboxRow(options.store, row, options.timeoutMs, fetchFn, now, policy);
   }
   return due.length;
 }

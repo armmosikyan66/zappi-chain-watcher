@@ -12,6 +12,11 @@ import {
   type ListenEntry,
   type ListenRow,
 } from './listen.js';
+import {
+  assertSafeWebhookUrl,
+  WebhookUrlRejected,
+  type WebhookUrlPolicy,
+} from './webhook-url.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -60,6 +65,7 @@ export type AppDeps = {
   replaceListen: (entries: ListenEntry[]) => ListenRow[];
   enableListen: (entry: ListenEntry) => ListenRow;
   disableListen: (f: { type: string; tokenAddress: string | null }) => number;
+  webhookUrlPolicy?: WebhookUrlPolicy;
 };
 
 // Hash first so timingSafeEqual always compares 32 bytes. A length mismatch
@@ -184,9 +190,12 @@ export function buildApp(deps: AppDeps): express.Express {
   });
 
   const webhookBody = z.object({
-    url: z.string().url().refine((u) => /^https?:\/\//.test(u), 'http(s) only'),
+    url: z.string().url(),
     secret: z.string().min(16).max(200),
   });
+  const webhookUrlPolicy: WebhookUrlPolicy = deps.webhookUrlPolicy ?? {
+    allowLocalHttp: false,
+  };
 
   const publicWebhook = (w: { id: number; url: string; createdAt: string }) => ({
     id: w.id,
@@ -194,10 +203,18 @@ export function buildApp(deps: AppDeps): express.Express {
     createdAt: w.createdAt,
   });
 
-  app.post('/api/webhooks', (req, res) => {
+  app.post('/api/webhooks', async (req, res) => {
     const parsed = webhookBody.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'bad request', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      await assertSafeWebhookUrl(parsed.data.url, webhookUrlPolicy);
+    } catch (error) {
+      const message =
+        error instanceof WebhookUrlRejected ? error.message : 'webhook url is not allowed';
+      res.status(400).json({ error: message });
       return;
     }
     res.status(201).json(publicWebhook(deps.addWebhook(parsed.data.url, parsed.data.secret)));

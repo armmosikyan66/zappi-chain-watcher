@@ -155,9 +155,41 @@ describe('http surface', () => {
         req.end(payload);
       });
     expect((await post(JSON.stringify({ url: 'ftp://x', secret: 'sixteen-chars-ok' }))).status).toBe(400);
-    expect((await post(JSON.stringify({ url: 'https://ok.example/hook' }))).status).toBe(400);
-    expect((await post(JSON.stringify({ url: 'https://ok.example/hook', secret: 'short' }))).status).toBe(400);
-    expect((await post(JSON.stringify({ url: 'https://ok.example/hook', secret: 'sixteen-chars-ok' }))).status).toBe(201);
+    expect((await post(JSON.stringify({ url: 'https://example.com/hook' }))).status).toBe(400);
+    expect((await post(JSON.stringify({ url: 'https://example.com/hook', secret: 'short' }))).status).toBe(400);
+    expect((await post(JSON.stringify({ url: 'https://example.com/hook', secret: 'sixteen-chars-ok' }))).status).toBe(201);
+  });
+
+  it('rejects loopback, private, metadata, and http webhook URLs', async () => {
+    const post = (payload: string) =>
+      new Promise<{ status: number }>((resolve) => {
+        const req = request.request(
+          `${base}/api/webhooks`,
+          { method: 'POST', headers: { 'x-api-key': 'test-key-test-key-1234', 'content-type': 'application/json' } },
+          () => {},
+        );
+        req.on('response', (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode ?? 0 }));
+        });
+        req.end(payload);
+      });
+    const secret = 'sixteen-chars-ok';
+    const blocked = [
+      'http://example.com/hook',
+      'https://127.0.0.1/hook',
+      'https://localhost/hook',
+      'https://[::1]/hook',
+      'https://10.0.0.1/hook',
+      'https://192.168.1.9/hook',
+      'https://172.16.0.4/hook',
+      'https://169.254.169.254/latest/meta-data',
+      'https://100.64.0.1/hook',
+      'http://127.0.0.1/hook',
+    ];
+    for (const url of blocked) {
+      expect((await post(JSON.stringify({ url, secret }))).status).toBe(400);
+    }
   });
 });
 

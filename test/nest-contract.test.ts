@@ -239,15 +239,43 @@ describe('Nest watcher contract', () => {
       secret: WEBHOOK_SECRET,
     });
     expect(posted.status).toBe(201);
-    const body = JSON.parse(posted.body) as { url?: string; secret?: string };
+    const body = JSON.parse(posted.body) as {
+      id?: number;
+      url?: string;
+      createdAt?: string;
+      secret?: string;
+    };
     expect(body.url).toBe(WEBHOOK_URL);
+    expect(body.id).toEqual(expect.any(Number));
+    expect(body.createdAt).toEqual(expect.any(String));
+    expect(body).not.toHaveProperty('secret');
+    expect(posted.body).not.toContain(WEBHOOK_SECRET);
     expect(store.listWebhooks().some((w) => w.url === WEBHOOK_URL)).toBe(true);
+    expect(store.getWebhook(body.id!)?.secret).toBe(WEBHOOK_SECRET);
+
+    const listed = await json(base, 'GET', '/api/webhooks');
+    expect(listed.status).toBe(200);
+    const listedBody = JSON.parse(listed.body) as {
+      webhooks?: Array<Record<string, unknown>>;
+      data?: Array<Record<string, unknown>>;
+    };
+    expect(listedBody.webhooks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: body.id, url: WEBHOOK_URL }),
+      ]),
+    );
+    for (const row of [...(listedBody.webhooks ?? []), ...(listedBody.data ?? [])]) {
+      expect(row).not.toHaveProperty('secret');
+      expect(Object.keys(row).sort()).toEqual(['createdAt', 'id', 'url']);
+    }
+    expect(listed.body).not.toContain(WEBHOOK_SECRET);
 
     const again = await json(base, 'POST', '/api/webhooks', {
       url: WEBHOOK_URL,
       secret: WEBHOOK_SECRET,
     });
     expect(again.status).toBe(201);
+    expect(JSON.parse(again.body)).not.toHaveProperty('secret');
     expect(store.listWebhooks().filter((w) => w.url === WEBHOOK_URL)).toHaveLength(1);
   });
 });

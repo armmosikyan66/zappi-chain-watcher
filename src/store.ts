@@ -42,11 +42,14 @@ export type StoredTx = {
   seenAt: string;
 };
 
-export type Webhook = {
+export type PublicWebhook = {
   id: number;
   url: string;
-  secret: string | null;
   createdAt: string;
+};
+
+export type Webhook = PublicWebhook & {
+  secret: string | null;
 };
 
 const SCHEMA = `
@@ -180,9 +183,9 @@ export type Store = {
   countTransactions: (addressId?: number) => number;
   lastTxAt: (addressId: number) => string | null;
   // Webhooks.
-  addWebhook: (url: string, secret: string | null) => Webhook;
+  addWebhook: (url: string, secret: string | null) => PublicWebhook;
   removeWebhook: (id: number) => boolean;
-  listWebhooks: () => Webhook[];
+  listWebhooks: () => PublicWebhook[];
   logDelivery: (d: { webhookId: number; txId: string; ok: boolean; attempts: number; lastError: string | null }) => void;
   enqueueOutbox: (row: {
     webhookId: number;
@@ -300,11 +303,14 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
   });
-  const rowToWebhook = (r: Record<string, unknown>): Webhook => ({
+  const rowToPublicWebhook = (r: Record<string, unknown>): PublicWebhook => ({
     id: r.id as number,
     url: r.url as string,
-    secret: (r.secret as string | null) ?? null,
     createdAt: r.created_at as string,
+  });
+  const rowToWebhook = (r: Record<string, unknown>): Webhook => ({
+    ...rowToPublicWebhook(r),
+    secret: (r.secret as string | null) ?? null,
   });
 
   const upsertTokenStmt = db.prepare(
@@ -473,23 +479,13 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
       const row = db
         .prepare('SELECT * FROM webhooks WHERE url = ?')
         .get(url) as Record<string, unknown>;
-      return {
-        id: row.id as number,
-        url: row.url as string,
-        secret: (row.secret as string | null) ?? null,
-        createdAt: row.created_at as string,
-      };
+      return rowToPublicWebhook(row);
     },
     removeWebhook(id) {
       return deleteWebhookStmt.run(id).changes > 0;
     },
     listWebhooks() {
-      return (listWebhooksStmt.all() as Record<string, unknown>[]).map((r) => ({
-        id: r.id as number,
-        url: r.url as string,
-        secret: (r.secret as string | null) ?? null,
-        createdAt: r.created_at as string,
-      }));
+      return (listWebhooksStmt.all() as Record<string, unknown>[]).map(rowToPublicWebhook);
     },
     logDelivery(d) {
       insertDeliveryStmt.run({

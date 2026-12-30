@@ -106,7 +106,7 @@ describe('listen API', () => {
       sendTestWebhook: async () => true,
       listAddresses: () => [],
       listTransactions: () => [],
-      addWebhook: () => ({ id: 1, url: 'u', secret: null, createdAt: '' }),
+      addWebhook: () => ({ id: 1, url: 'u', createdAt: '' }),
       removeWebhook: () => true,
       listWebhooks: () => [],
       ...wired.deps,

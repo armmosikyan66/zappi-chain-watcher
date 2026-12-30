@@ -126,8 +126,10 @@ describe('deliverWebhook', () => {
     }) as unknown as typeof fetch;
 
     try {
-      const hook = store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
-      const ok = await deliverWebhook(hook, payload, { store, timeoutMs: 1000, attempts: 1, fetchFn });
+      const created = store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const hook = store.getWebhook(created.id);
+      expect(hook?.secret).toBe('topsecret-topsecret');
+      const ok = await deliverWebhook(hook!, payload, { store, timeoutMs: 1000, attempts: 1, fetchFn });
       expect(ok).toBe(true);
       expect(seen).toHaveLength(1);
       expect(seen[0]!.url).toBe('https://receiver.example/hook');

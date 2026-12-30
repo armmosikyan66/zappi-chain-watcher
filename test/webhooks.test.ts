@@ -158,6 +158,36 @@ describe('deliverWebhook', () => {
       store.close();
     }
   });
+
+  it('does not follow a redirect on a test POST', async () => {
+    const store = tmpStore();
+    let calls = 0;
+    try {
+      const created = store.addWebhook(
+        'https://receiver.example/hook',
+        'topsecret-topsecret',
+      );
+      const hook = store.getWebhook(created.id);
+      const ok = await deliverWebhook(hook!, payload, {
+        store,
+        timeoutMs: 1000,
+        attempts: 1,
+        webhookUrlPolicy,
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          calls += 1;
+          expect(init?.redirect).toBe('manual');
+          return new Response('', {
+            status: 302,
+            headers: { location: 'http://127.0.0.1/latest/meta-data' },
+          });
+        }) as unknown as typeof fetch,
+      });
+      expect(ok).toBe(false);
+      expect(calls).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
 });
 
 describe('webhook outbox', () => {

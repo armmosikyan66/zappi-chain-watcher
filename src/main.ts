@@ -61,9 +61,11 @@ function main(): void {
   };
 
   let stopping = false;
+  const webhookUrlPolicy = { allowLocalHttp: config.webhookAllowLocalHttp };
   const outboxWorker = startOutboxWorker({
     store,
     timeoutMs: config.webhookTimeoutMs,
+    webhookUrlPolicy,
   });
 
   // ---- live feed pipeline ----
@@ -194,6 +196,7 @@ function main(): void {
       store,
       timeoutMs: config.webhookTimeoutMs,
       attempts: 1,
+      webhookUrlPolicy,
     });
   };
 
@@ -227,6 +230,7 @@ function main(): void {
       if (changed > 0) reloadListen();
       return changed;
     },
+    webhookUrlPolicy,
   });
   const server: Server = startServer(app, config.port);
 

@@ -24,6 +24,11 @@ const payload = {
   deliveredAt: '2026-12-28T08:00:00.000Z',
 };
 
+const webhookUrlPolicy = {
+  allowLocalHttp: false,
+  lookup: async () => ['1.1.1.1'],
+};
+
 const A_SPARK = 'spark1pgss9yjrkkhtuztyy5tfqeurlal2tnxp7hqdjglwkrmwga2sf4j06sznlsm3vn';
 
 function tmpDb() {
@@ -122,6 +127,7 @@ describe('deliverWebhook', () => {
         headers: (init?.headers ?? {}) as Record<string, string>,
         body: String(init?.body),
       });
+      expect(init?.redirect).toBe('manual');
       return new Response('ok', { status: 200 });
     }) as unknown as typeof fetch;
 
@@ -129,7 +135,13 @@ describe('deliverWebhook', () => {
       const created = store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
       const hook = store.getWebhook(created.id);
       expect(hook?.secret).toBe('topsecret-topsecret');
-      const ok = await deliverWebhook(hook!, payload, { store, timeoutMs: 1000, attempts: 1, fetchFn });
+      const ok = await deliverWebhook(hook!, payload, {
+        store,
+        timeoutMs: 1000,
+        attempts: 1,
+        fetchFn,
+        webhookUrlPolicy,
+      });
       expect(ok).toBe(true);
       expect(seen).toHaveLength(1);
       expect(seen[0]!.url).toBe('https://receiver.example/hook');
@@ -225,6 +237,7 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch,
       });
       expect(store.listOutbox('delivered')).toHaveLength(1);
@@ -237,6 +250,7 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch,
       });
       enqueueLiveDeliveries(store, payload, {
@@ -247,6 +261,7 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('bad', { status: 400 })) as unknown as typeof fetch,
       });
       expect(store.listOutbox('dropped')).toHaveLength(2);
@@ -268,6 +283,7 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('later', { status: 503 })) as unknown as typeof fetch,
       });
       const pending = store.listOutbox('pending');
@@ -284,6 +300,7 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch,
       });
       expect(store.listOutbox('pending')).toHaveLength(2);
@@ -309,11 +326,13 @@ describe('webhook outbox', () => {
       await processOutbox({
         store,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async (_url: string, init?: RequestInit) => {
           seen.push({
             headers: (init?.headers ?? {}) as Record<string, string>,
             body: String(init?.body),
           });
+          expect(init?.redirect).toBe('manual');
           return new Response('ok', { status: 200 });
         }) as unknown as typeof fetch,
       });
@@ -351,12 +370,98 @@ describe('webhook outbox', () => {
       await processOutbox({
         store: second,
         timeoutMs: 1000,
+        webhookUrlPolicy,
         fetchFn: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch,
       });
       expect(second.listOutbox('delivered')).toHaveLength(1);
       expect(second.listOutbox('pending')).toHaveLength(0);
     } finally {
       second.close();
+    }
+  });
+
+  it('does not follow redirects and treats 3xx as a failed delivery', async () => {
+    const store = tmpStore();
+    let calls = 0;
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-302',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy,
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          calls += 1;
+          expect(init?.redirect).toBe('manual');
+          return new Response('', {
+            status: 302,
+            headers: { location: 'http://127.0.0.1/latest/meta-data' },
+          });
+        }) as unknown as typeof fetch,
+      });
+      expect(calls).toBe(1);
+      expect(store.listOutbox('pending')).toHaveLength(1);
+      expect(store.listOutbox('pending')[0]!.lastError).toBe('HTTP 302');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('re-checks DNS at send time and drops a rebound private address', async () => {
+    const store = tmpStore();
+    let fetched = 0;
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-rebind',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy: {
+          allowLocalHttp: false,
+          lookup: async () => ['127.0.0.1'],
+        },
+        fetchFn: (async () => {
+          fetched += 1;
+          return new Response('ok', { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+      expect(fetched).toBe(0);
+      expect(store.listOutbox('dropped')).toHaveLength(1);
+      expect(store.listOutbox('dropped')[0]!.lastError).toBe('webhook url is not allowed');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('does not POST a test payload to a loopback URL', async () => {
+    const store = tmpStore();
+    let fetched = 0;
+    try {
+      const created = store.addWebhook('https://127.0.0.1/hook', 'topsecret-topsecret');
+      const hook = store.getWebhook(created.id);
+      expect(hook?.secret).toBe('topsecret-topsecret');
+      const ok = await deliverWebhook(hook!, payload, {
+        store,
+        timeoutMs: 1000,
+        attempts: 1,
+        webhookUrlPolicy,
+        fetchFn: (async () => {
+          fetched += 1;
+          return new Response('ok', { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+      expect(ok).toBe(false);
+      expect(fetched).toBe(0);
+    } finally {
+      store.close();
     }
   });
 });

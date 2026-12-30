@@ -87,6 +87,7 @@ so the entrypoint can chown that mount, then runs the watcher as `node`.
 | `BACKFILL_DELAY_MS` | `400` | Pause between REST pages (respect the free tier) |
 | `SILENCE_MS` | `60000` | Force reconnect if the feed is silent this long |
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout |
+| `WEBHOOK_ALLOW_LOCAL_HTTP` | unset | `1` = allow `http://` loopback webhook URLs for local dev |
 | `DEBUG` | unset | `1` = one console line per matched live transaction |
 
 Live delivery retries through the SQLite outbox until a 2xx. There is no
@@ -108,7 +109,7 @@ All `/api/*` endpoints need `X-API-Key: <API_KEY>` (or `Authorization: Bearer`).
 | `POST` | `/api/listen` | `{"type":"lightning_to_spark"}` or `{"type":"token_transfer","tokenAddress":"btkn1…"}` | Enable one type. Token types require `tokenAddress` |
 | `DELETE` | `/api/listen` | `{"type":"lightning_to_spark"}` or type plus `tokenAddress` | Disable one type, or one type plus token |
 | `GET` | `/api/transactions` | `?address=&direction=incoming\|outgoing\|internal&type=&limit=&offset=` | Stored txs (both sources) |
-| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register webhook once. Secret is required. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
+| `POST` | `/api/webhooks` | `{"url":"https://…","secret":"16+ chars"}` | Register webhook once. Secret is required. URL must be public `https`, not loopback, link-local, private, CGNAT, or metadata. Response is `{ "id", "url", "createdAt" }` and does not include the secret |
 | `GET` | `/api/webhooks` | – | `{ "webhooks": [ { "id", "url", "createdAt" } ], "data": [ ... ] }`. Nest does not read this list. The HMAC secret is stored for signing and is never returned |
 | `DELETE` | `/api/webhooks/{id}` | – | Remove |
 | `POST` | `/api/webhooks/{id}/test` | – | Fire a test payload |
@@ -170,7 +171,9 @@ live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 - **2xx** marks the row delivered
 - **503**, other 5xx, timeout, and network errors stay pending with backoff
 - **401** and **400** drop and log
+- **3xx** is a failed delivery; redirects are not followed
 - pending rows resume after watcher restart
+- the webhook host is resolved again at send time; a blocked address drops the row
 
 ## Storage (SQLite)
 

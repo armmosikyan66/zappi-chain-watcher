@@ -16,6 +16,7 @@ describe('loadConfig', () => {
     expect(c.webhookTimeoutMs).toBe(10000);
     expect(c.debug).toBe(false);
     expect('webhookAttempts' in c).toBe(false);
+    expect(c.webhookAllowLocalHttp).toBe(false);
     expect(c.usdbTokenId).toBe(
       'btkn1xgrvjwey5ngcagvap2dzzvsy4uk8ua9x69k82dwvt5e7ef9drm9qztux87',
     );
@@ -28,11 +29,13 @@ describe('loadConfig', () => {
       PORT: '8080',
       DEBUG: '1',
       BACKFILL_PAGE_SIZE: '50',
+      WEBHOOK_ALLOW_LOCAL_HTTP: '1',
     });
     expect(c.network).toBe('REGTEST');
     expect(c.port).toBe(8080);
     expect(c.debug).toBe(true);
     expect(c.backfillPageSize).toBe(50);
+    expect(c.webhookAllowLocalHttp).toBe(true);
   });
 
   it('rejects a short API key', () => {

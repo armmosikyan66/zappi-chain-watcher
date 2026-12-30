@@ -277,5 +277,15 @@ describe('Nest watcher contract', () => {
     expect(again.status).toBe(201);
     expect(JSON.parse(again.body)).not.toHaveProperty('secret');
     expect(store.listWebhooks().filter((w) => w.url === WEBHOOK_URL)).toHaveLength(1);
+
+    const rotatedSecret = 'nest-watcher-rotated';
+    const rotated = await json(base, 'POST', '/api/webhooks', {
+      url: WEBHOOK_URL,
+      secret: rotatedSecret,
+    });
+    expect(rotated.status).toBe(201);
+    expect(JSON.parse(rotated.body)).not.toHaveProperty('secret');
+    expect(rotated.body).not.toContain(rotatedSecret);
+    expect(store.getWebhook(body.id!)?.secret).toBe(rotatedSecret);
   });
 });

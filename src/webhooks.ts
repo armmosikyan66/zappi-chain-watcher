@@ -93,12 +93,25 @@ export function outboxBackoffMs(attempts: number): number {
   return Math.min(60_000, 1000 * 2 ** exp);
 }
 
+// 401 retries like 503 so a Nest timestamp-skew reject is not dropped.
+// Cap the 401 window so a permanently wrong secret cannot pin the outbox.
+export const OUTBOX_401_RETRY_MS = 24 * 60 * 60 * 1000;
+
 export function classifyWebhookStatus(
   status: number,
 ): 'delivered' | 'dropped' | 'retry' {
   if (status >= 200 && status < 300) return 'delivered';
-  if (status === 400 || status === 401) return 'dropped';
+  if (status === 400) return 'dropped';
   return 'retry';
+}
+
+export function shouldDropUnauthorized(
+  createdAt: string,
+  now: Date,
+): boolean {
+  const created = Date.parse(createdAt);
+  if (Number.isNaN(created)) return false;
+  return now.getTime() - created >= OUTBOX_401_RETRY_MS;
 }
 
 const defaultWebhookUrlPolicy: WebhookUrlPolicy = { allowLocalHttp: false };
@@ -301,7 +314,9 @@ async function deliverOutboxRow(
       });
       return;
     }
-    if (outcome === 'dropped') {
+    const unauthorizedExpired =
+      status === 401 && shouldDropUnauthorized(row.createdAt, now());
+    if (outcome === 'dropped' || unauthorizedExpired) {
       const error = `HTTP ${status}`;
       store.markOutboxDropped(row.id, error);
       store.logDelivery({

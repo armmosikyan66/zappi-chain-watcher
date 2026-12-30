@@ -207,3 +207,63 @@ describe('timingSafeEq', () => {
     expect(timingSafeEq('', 'test-key-test-key-1234')).toBe(false);
   });
 });
+
+describe('mini UI key storage', () => {
+  it('does not persist the API key in browser storage', async () => {
+    const res = await get('/');
+    expect(res.status).toBe(200);
+    expect(res.body).toContain("try { localStorage.removeItem('watcher_api_key'); }");
+    expect(res.body).not.toMatch(/localStorage\.(get|set)Item/);
+    expect(res.body).not.toMatch(/sessionStorage/);
+    expect(res.body).toContain('kept for this page only');
+    expect(res.body).not.toContain('stored in localStorage only');
+  });
+});
+
+describe('api auth failure limit', () => {
+  let limited: Server;
+  let limitedBase = '';
+
+  beforeAll(async () => {
+    const app = buildApp({
+      ...deps,
+      authFailLimit: { maxFailures: 3, windowMs: 60_000 },
+    });
+    limited = startServer(app, 0);
+    const addr = (limited as unknown as { address: () => { port: number } }).address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3100;
+    limitedBase = `http://127.0.0.1:${port}`;
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
+  afterAll(() => limited.close());
+
+  const limitedGet = (path: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; body: string }>((resolve) => {
+      const req = request.get(`${limitedBase}${path}`, { headers }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.end();
+    });
+
+  it('rejects repeated bad API keys and still allows a valid key and /healthz', async () => {
+    const bad = { 'x-api-key': 'wrong-key-wrong-key-xxxx' };
+    expect((await limitedGet('/api/stats', bad)).status).toBe(401);
+    expect((await limitedGet('/api/stats', bad)).status).toBe(401);
+    expect((await limitedGet('/api/stats', bad)).status).toBe(401);
+    const blocked = await limitedGet('/api/stats', bad);
+    expect(blocked.status).toBe(429);
+    expect(JSON.parse(blocked.body).error).toBe('too many requests');
+    expect(blocked.body).not.toContain('wrong-key-wrong-key-xxxx');
+    expect(blocked.body).not.toContain(deps.apiKey);
+
+    const ok = await limitedGet('/api/stats', { 'x-api-key': deps.apiKey });
+    expect(ok.status).toBe(200);
+
+    const health = await limitedGet('/healthz');
+    expect(health.status).toBe(200);
+    expect(JSON.parse(health.body).status).toBe('ok');
+  });
+});

@@ -51,7 +51,8 @@ curl localhost:3100/healthz     # 503 until the first live feed message, then 20
 ```
 
 Open `http://localhost:3100/` — enter the API key in the modal, then add
-addresses and webhooks.
+addresses and webhooks. The mini UI keeps the key in page memory only and
+does not write it to `localStorage`. Refresh the page to enter it again.
 
 Checks: `npm run typecheck`, `npm test`, `npm run build`.
 
@@ -96,6 +97,8 @@ Live delivery retries through the SQLite outbox until a 2xx. There is no
 ## API
 
 All `/api/*` endpoints need `X-API-Key: <API_KEY>` (or `Authorization: Bearer`).
+Repeated bad keys from the same client are rejected with `429` after a coarse
+limit. `/healthz` stays unauthenticated.
 
 | Method | Path | Body / query | Effect |
 |---|---|---|---|

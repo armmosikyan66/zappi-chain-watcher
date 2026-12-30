@@ -184,7 +184,7 @@
     <input class="full" id="in-apikey" placeholder="API_KEY from .env" />
     <div class="row" style="margin-top:10px">
       <button class="primary" id="btn-save-key">Save</button>
-      <span class="muted" style="align-self:center;font-size:12px">stored in localStorage only</span>
+      <span class="muted" style="align-self:center;font-size:12px">kept for this page only</span>
     </div>
   </div>
 </div>
@@ -193,7 +193,8 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let apiKey = localStorage.getItem('watcher_api_key') || '';
+try { localStorage.removeItem('watcher_api_key'); } catch (e) { /* private mode */ }
+let apiKey = '';
 let addresses = [];
 
 function toast(msg, ms = 2500) {
@@ -406,7 +407,7 @@ $('btn-refresh').onclick = loadTx;
 $('btn-key').onclick = openKeyBox;
 $('btn-save-key').onclick = () => {
   apiKey = $('in-apikey').value.trim();
-  localStorage.setItem('watcher_api_key', apiKey);
+  $('in-apikey').value = '';
   $('apikey-box').style.display = 'none';
   loadAll();
 };

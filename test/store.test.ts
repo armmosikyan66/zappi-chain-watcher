@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { createStore, type TxInsert } from '../src/store.js';
 import { canonicalKey } from '../src/address.js';
 
@@ -58,7 +59,85 @@ describe('store', () => {
       expect(store.insertTx(tx({ addressId: w.id, status: 'confirmed' }))).toBe(true);
       expect(store.countTransactions(w.id)).toBe(2);
       expect(store.getTx('tx1', 'sent', w.id)?.source).toBe('live');
+      expect(store.getTx('tx1', 'sent', w.id)?.isPrivate).toBe(false);
       expect(store.markTxLive('tx1', 'sent', w.id)).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stores is_private on a live row and can mark an existing row private', () => {
+    const store = tmpStore();
+    try {
+      const canonical = canonicalKey(A_SP, null, 'MAINNET')!;
+      const w = store.addWatched({ canonical, address: A_SP, display: A_SPARK, label: null });
+      expect(store.insertTx(tx({ addressId: w.id, isPrivate: true }))).toBe(true);
+      expect(store.getTx('tx1', 'sent', w.id)?.isPrivate).toBe(true);
+      expect(store.insertTx(tx({ id: 'tx2', addressId: w.id }))).toBe(true);
+      expect(store.getTx('tx2', 'sent', w.id)?.isPrivate).toBe(false);
+      expect(store.markTxPrivate('tx2', 'sent', w.id)).toBe(true);
+      expect(store.getTx('tx2', 'sent', w.id)?.isPrivate).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('adds is_private to an existing transactions table', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'watcher-migrate-'));
+    const dbPath = join(dir, 'legacy.db');
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+      CREATE TABLE watched (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        canonical TEXT NOT NULL UNIQUE,
+        address TEXT NOT NULL,
+        display TEXT NOT NULL,
+        label TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE transactions (
+        id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        address_id INTEGER NOT NULL,
+        direction TEXT NOT NULL,
+        type TEXT NOT NULL,
+        amount_sats TEXT,
+        token_address TEXT,
+        token_amount TEXT,
+        token_decimals INTEGER,
+        value_usd REAL,
+        from_identifier TEXT,
+        to_identifier TEXT,
+        bitcoin_txid TEXT,
+        tx_time TEXT,
+        source TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (id, status, address_id)
+      );
+    `);
+    const canonical = canonicalKey(A_SP, null, 'MAINNET')!;
+    legacy
+      .prepare(
+        `INSERT INTO watched (canonical, address, display, label, created_at)
+         VALUES (?, ?, ?, NULL, ?)`,
+      )
+      .run(canonical, A_SP, A_SPARK, '2026-12-28T08:00:00Z');
+    legacy
+      .prepare(
+        `INSERT INTO transactions
+           (id, status, address_id, direction, type, source, seen_at)
+         VALUES ('legacy-1', 'sent', 1, 'incoming', 'spark_to_spark', 'live', ?)`,
+      )
+      .run('2026-12-28T08:01:16Z');
+    legacy.close();
+
+    const store = createStore(dbPath);
+    try {
+      expect(store.getTx('legacy-1', 'sent', 1)?.isPrivate).toBe(false);
+      expect(store.insertTx(tx({ id: 'tx-private', addressId: 1, isPrivate: true }))).toBe(
+        true,
+      );
+      expect(store.getTx('tx-private', 'sent', 1)?.isPrivate).toBe(true);
     } finally {
       store.close();
     }

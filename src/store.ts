@@ -39,6 +39,7 @@ export type StoredTx = {
   bitcoinTxid: string | null;
   txTime: string | null;
   source: 'live' | 'rest';
+  isPrivate: boolean;
   seenAt: string;
 };
 
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   bitcoin_txid TEXT,
   tx_time TEXT,
   source TEXT NOT NULL CHECK (source IN ('live','rest')),
+  is_private INTEGER NOT NULL DEFAULT 0,
   seen_at TEXT NOT NULL,
   PRIMARY KEY (id, status, address_id)
 );
@@ -145,6 +147,7 @@ export type TxInsert = {
   bitcoinTxid: string | null;
   txTime: string | null;
   source: 'live' | 'rest';
+  isPrivate?: boolean;
 };
 
 export type OutboxRow = {
@@ -176,6 +179,8 @@ export type Store = {
   getTx: (id: string, status: string, addressId: number) => StoredTx | null;
   // Promote a REST row after a live sighting so later live duplicates stay quiet.
   markTxLive: (id: string, status: string, addressId: number) => boolean;
+  // Record that a live sighting of this row was private.
+  markTxPrivate: (id: string, status: string, addressId: number) => boolean;
   listTransactions: (f: {
     addressId?: number;
     direction?: Direction;
@@ -228,6 +233,12 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  const txColumns = db.pragma('table_info(transactions)') as Array<{ name: string }>;
+  if (!txColumns.some((column) => column.name === 'is_private')) {
+    db.exec(
+      'ALTER TABLE transactions ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0',
+    );
+  }
 
   const now = () => new Date().toISOString();
 
@@ -247,11 +258,11 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
     `INSERT OR IGNORE INTO transactions
        (id, status, address_id, direction, type, amount_sats, token_address,
         token_amount, token_decimals, value_usd, from_identifier, to_identifier,
-        bitcoin_txid, tx_time, source, seen_at)
+        bitcoin_txid, tx_time, source, is_private, seen_at)
      VALUES
        (@id, @status, @addressId, @direction, @type, @amountSats, @tokenAddress,
         @tokenAmount, @tokenDecimals, @valueUsd, @fromIdentifier, @toIdentifier,
-        @bitcoinTxid, @txTime, @source, @seenAt)`,
+        @bitcoinTxid, @txTime, @source, @isPrivate, @seenAt)`,
   );
   const getTxStmt = db.prepare(
     `SELECT t.*, w.address AS address FROM transactions t
@@ -261,6 +272,10 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
   const markTxLiveStmt = db.prepare(
     `UPDATE transactions SET source = 'live'
      WHERE id = ? AND status = ? AND address_id = ? AND source = 'rest'`,
+  );
+  const markTxPrivateStmt = db.prepare(
+    `UPDATE transactions SET is_private = 1
+     WHERE id = ? AND status = ? AND address_id = ?`,
   );
 
   const insertWebhookStmt = db.prepare(
@@ -415,6 +430,7 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
     bitcoinTxid: (r.bitcoin_txid as string | null) ?? null,
     txTime: (r.tx_time as string | null) ?? null,
     source: r.source as 'live' | 'rest',
+    isPrivate: Number(r.is_private) === 1,
     seenAt: r.seen_at as string,
   });
 
@@ -449,7 +465,11 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
     },
     insertTx(tx) {
       return (
-        insertTxStmt.run({ ...tx, seenAt: now() }).changes > 0
+        insertTxStmt.run({
+          ...tx,
+          isPrivate: tx.isPrivate ? 1 : 0,
+          seenAt: now(),
+        }).changes > 0
       );
     },
     getTx(id, status, addressId) {
@@ -460,6 +480,9 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
     },
     markTxLive(id, status, addressId) {
       return markTxLiveStmt.run(id, status, addressId).changes > 0;
+    },
+    markTxPrivate(id, status, addressId) {
+      return markTxPrivateStmt.run(id, status, addressId).changes > 0;
     },
     listTransactions(f) {
       const where: string[] = [];

@@ -16,6 +16,7 @@ const deps: AppDeps = {
     insertTx: () => true,
     getTx: () => null,
     markTxLive: () => false,
+    markTxPrivate: () => false,
     listTransactions: () => [],
     countTransactions: () => 0,
     lastTxAt: () => null,

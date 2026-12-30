@@ -12,7 +12,8 @@ export type LiveHandleResult = {
 // Store a live sighting and enqueue the signed webhook when this is the first
 // live notify for (id, status, address). REST backfill never calls this, so
 // historical REST rows stay silent. A live sighting of a pair REST already
-// stored still enqueues once, then marks the row live.
+// stored still enqueues once, then marks the row live. Private live rows are
+// stored with is_private and never enqueued; Nest catch-up remains the backstop.
 export function handleLiveTransaction(opts: {
   store: Store;
   tx: NormalizedTx;
@@ -45,6 +46,7 @@ export function handleLiveTransaction(opts: {
       bitcoinTxid: tx.bitcoinTxid,
       txTime: tx.updatedAt ?? tx.processedAt,
       source: 'live',
+      isPrivate: tx.isPrivate,
     });
     const watched = store.getWatched(match.canonical);
     if (!watched) continue;
@@ -61,6 +63,8 @@ export function handleLiveTransaction(opts: {
         restRow = true;
       }
     }
+    // Private live sightings stay in SQLite and do not enqueue a webhook.
+    if (tx.isPrivate) shouldNotify = false;
     if (shouldNotify && store.listWebhooks().length > 0) {
       enqueueLiveDeliveries(
         store,
@@ -78,6 +82,7 @@ export function handleLiveTransaction(opts: {
       );
     }
     if (restRow) store.markTxLive(tx.id, tx.status, match.addressId);
+    if (tx.isPrivate) store.markTxPrivate(tx.id, tx.status, match.addressId);
   }
   return { newFor };
 }

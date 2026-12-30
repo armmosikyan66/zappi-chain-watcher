@@ -201,3 +201,57 @@ describe('live after REST', () => {
     }
   });
 });
+
+describe('private live sightings', () => {
+  it('stores a private live row and leaves the outbox empty', () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const w = watch(store);
+      sight(store, liveTx({ id: 'tx-private', isPrivate: true }));
+      const stored = store.getTx('tx-private', 'confirmed', w.id);
+      expect(stored?.source).toBe('live');
+      expect(stored?.isPrivate).toBe(true);
+      expect(store.listOutbox()).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('still webhooks a non-private live sighting', () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const w = watch(store);
+      sight(store, liveTx({ id: 'tx-public', isPrivate: false }));
+      const stored = store.getTx('tx-public', 'confirmed', w.id);
+      expect(stored?.source).toBe('live');
+      expect(stored?.isPrivate).toBe(false);
+      const outbox = store.listOutbox();
+      expect(outbox).toHaveLength(1);
+      expect(outbox[0]!.txId).toBe('tx-public');
+      expect(outbox[0]!.status).toBe('confirmed');
+      expect(outbox[0]!.address).toBe(A_SPARK);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('does not webhook a private live sighting of a REST-stored pair', () => {
+    const store = tmpStore();
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      const w = watch(store);
+      expect(store.insertTx(restTx({ addressId: w.id, id: 'tx-private-rest' }))).toBe(
+        true,
+      );
+      sight(store, liveTx({ id: 'tx-private-rest', isPrivate: true }));
+      const stored = store.getTx('tx-private-rest', 'confirmed', w.id);
+      expect(stored?.source).toBe('live');
+      expect(stored?.isPrivate).toBe(true);
+      expect(store.listOutbox()).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+});

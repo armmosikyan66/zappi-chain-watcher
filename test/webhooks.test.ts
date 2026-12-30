@@ -445,8 +445,10 @@ describe('webhook outbox', () => {
     const store = tmpStore();
     let fetched = 0;
     try {
-      const hook = store.addWebhook('https://127.0.0.1/hook', 'topsecret-topsecret');
-      const ok = await deliverWebhook(hook, payload, {
+      const created = store.addWebhook('https://127.0.0.1/hook', 'topsecret-topsecret');
+      const hook = store.getWebhook(created.id);
+      expect(hook?.secret).toBe('topsecret-topsecret');
+      const ok = await deliverWebhook(hook!, payload, {
         store,
         timeoutMs: 1000,
         attempts: 1,

@@ -170,6 +170,9 @@ export type Store = {
   watchedMap: () => Map<string, WatchedAddress>;
   // Transactions. Returns true when the row was new.
   insertTx: (tx: TxInsert) => boolean;
+  getTx: (id: string, status: string, addressId: number) => StoredTx | null;
+  // Promote a REST row after a live sighting so later live duplicates stay quiet.
+  markTxLive: (id: string, status: string, addressId: number) => boolean;
   listTransactions: (f: {
     addressId?: number;
     direction?: Direction;
@@ -246,6 +249,15 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
        (@id, @status, @addressId, @direction, @type, @amountSats, @tokenAddress,
         @tokenAmount, @tokenDecimals, @valueUsd, @fromIdentifier, @toIdentifier,
         @bitcoinTxid, @txTime, @source, @seenAt)`,
+  );
+  const getTxStmt = db.prepare(
+    `SELECT t.*, w.address AS address FROM transactions t
+     JOIN watched w ON w.id = t.address_id
+     WHERE t.id = ? AND t.status = ? AND t.address_id = ?`,
+  );
+  const markTxLiveStmt = db.prepare(
+    `UPDATE transactions SET source = 'live'
+     WHERE id = ? AND status = ? AND address_id = ? AND source = 'rest'`,
   );
 
   const insertWebhookStmt = db.prepare(
@@ -423,6 +435,15 @@ export function createStore(dbPath: string, opts: StoreOptions = {}): Store {
       return (
         insertTxStmt.run({ ...tx, seenAt: now() }).changes > 0
       );
+    },
+    getTx(id, status, addressId) {
+      const row = getTxStmt.get(id, status, addressId) as
+        | Record<string, unknown>
+        | undefined;
+      return row ? rowToTx(row) : null;
+    },
+    markTxLive(id, status, addressId) {
+      return markTxLiveStmt.run(id, status, addressId).changes > 0;
     },
     listTransactions(f) {
       const where: string[] = [];

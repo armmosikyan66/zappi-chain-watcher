@@ -57,6 +57,8 @@ describe('store', () => {
       expect(store.insertTx(tx({ addressId: w.id }))).toBe(false); // same id+status
       expect(store.insertTx(tx({ addressId: w.id, status: 'confirmed' }))).toBe(true);
       expect(store.countTransactions(w.id)).toBe(2);
+      expect(store.getTx('tx1', 'sent', w.id)?.source).toBe('live');
+      expect(store.markTxLive('tx1', 'sent', w.id)).toBe(false);
     } finally {
       store.close();
     }
@@ -138,6 +140,9 @@ describe('store', () => {
       store.insertTx(tx({ addressId: w.id, source: 'rest' }));
       store.addWebhook('https://example.com/h', null);
       expect(store.stats()).toEqual({ watched: 1, txs: 1, liveTxs: 0, webhooks: 1 });
+      expect(store.markTxLive('tx1', 'sent', w.id)).toBe(true);
+      expect(store.getTx('tx1', 'sent', w.id)?.source).toBe('live');
+      expect(store.stats().liveTxs).toBe(1);
     } finally {
       store.close();
     }

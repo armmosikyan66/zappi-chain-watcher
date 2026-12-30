@@ -164,7 +164,8 @@ node scripts/webhook-receiver.mjs my-secret-16chars   # listens on :3999, verifi
 
 Notifications fire for **new** live events only (`id:status` per address), so
 status transitions (`sent` → `confirmed`) notify again. REST backfill does not
-notify.
+notify. A live row marked `is_private` is stored and does not enqueue a webhook;
+Nest catch-up remains the backstop.
 
 ## Delivery retries
 
@@ -186,7 +187,7 @@ live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 |---|---|
 | `watched` | addresses (canonical bech32m key + as-entered + display `spark1…` form, label) |
 | `listen` | enabled event types and token addresses |
-| `transactions` | one row per (`id`, `status`, watched address), `direction`, amounts, `source` = `live`/`rest` |
+| `transactions` | one row per (`id`, `status`, watched address), `direction`, amounts, `source` = `live`/`rest`, `is_private` |
 | `webhooks` / `deliveries` | registered URLs and HMAC secrets (kept in SQLite for signing; API list/register responses omit the secret) and delivery attempts log |
 | `outbox` | durable webhook queue; pending rows survive restart |
 | `tokens` | token metadata cache (ticker/decimals) from REST `tokenMetadata` |

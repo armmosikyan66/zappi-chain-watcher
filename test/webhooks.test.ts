@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -579,6 +580,116 @@ describe('webhook outbox', () => {
         webhookUrlPolicy: {
           allowLocalHttp: false,
           lookup: async () => ['127.0.0.1'],
+        },
+        fetchFn: (async () => {
+          fetched += 1;
+          return new Response('ok', { status: 200 });
+        }) as unknown as typeof fetch,
+      });
+      expect(fetched).toBe(0);
+      expect(store.listOutbox('dropped')).toHaveLength(1);
+      expect(store.listOutbox('dropped')[0]!.lastError).toBe('webhook url is not allowed');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('connects to the address checked and ignores a later private lookup', async () => {
+    const seen: Array<{ host: string | undefined; url: string | undefined }> = [];
+    const server = createServer((req, res) => {
+      seen.push({ host: req.headers.host, url: req.url });
+      res.writeHead(200);
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (server.address() as { port: number }).port;
+    const store = tmpStore();
+    let lookups = 0;
+    try {
+      store.addWebhook(`http://localhost:${port}/hook`, 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-pin',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy: {
+          allowLocalHttp: true,
+          lookup: async () => {
+            lookups += 1;
+            return lookups === 1 ? ['127.0.0.1'] : ['10.0.0.1'];
+          },
+        },
+      });
+      expect(lookups).toBe(1);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.host).toBe(`localhost:${port}`);
+      expect(seen[0]!.url).toBe('/hook');
+      expect(store.listOutbox('delivered')).toHaveLength(1);
+    } finally {
+      store.close();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it('does not follow redirects on the pinned connect path', async () => {
+    let calls = 0;
+    const server = createServer((_req, res) => {
+      calls += 1;
+      res.writeHead(302, { location: 'http://127.0.0.1/latest/meta-data' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (server.address() as { port: number }).port;
+    const store = tmpStore();
+    try {
+      store.addWebhook(`http://127.0.0.1:${port}/hook`, 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-pin-302',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy: { allowLocalHttp: true },
+      });
+      expect(calls).toBe(1);
+      expect(store.listOutbox('pending')).toHaveLength(1);
+      expect(store.listOutbox('pending')[0]!.lastError).toBe('HTTP 302');
+    } finally {
+      store.close();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it('drops a delivery whose URL is outside the allowlist', async () => {
+    const store = tmpStore();
+    let fetched = 0;
+    try {
+      store.addWebhook('https://receiver.example/hook', 'topsecret-topsecret');
+      enqueueLiveDeliveries(store, payload, {
+        txId: 'tx-allowlist',
+        status: 'sent',
+        address: 'spark1test',
+      });
+      await processOutbox({
+        store,
+        timeoutMs: 1000,
+        webhookUrlPolicy: {
+          allowLocalHttp: false,
+          allowlist: ['https://api-dev.zappi.money/api/webhooks/watcher'],
+          lookup: async () => ['1.1.1.1'],
         },
         fetchFn: (async () => {
           fetched += 1;

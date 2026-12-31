@@ -1,12 +1,20 @@
 import {
   assertSafeWebhookUrl,
+  canonicalWebhookUrl,
   ipIsBlocked,
+  parseWebhookUrlAllowlist,
   WebhookUrlRejected,
   type WebhookUrlPolicy,
 } from '../src/webhook-url.js';
 
 const publicPolicy: WebhookUrlPolicy = { allowLocalHttp: false };
 const localPolicy: WebhookUrlPolicy = { allowLocalHttp: true };
+const nestWebhookUrl = 'https://api-dev.zappi.money/api/webhooks/watcher';
+const allowlistPolicy: WebhookUrlPolicy = {
+  allowLocalHttp: false,
+  allowlist: parseWebhookUrlAllowlist(nestWebhookUrl),
+  lookup: async () => ['1.1.1.1'],
+};
 
 async function expectRejected(
   url: string,
@@ -77,5 +85,21 @@ describe('assertSafeWebhookUrl', () => {
     expect(url.hostname).toBe('127.0.0.1');
     await expectRejected('http://10.0.0.1/hook', localPolicy);
     await expectRejected('http://example.com/hook', localPolicy);
+  });
+
+  it('accepts the Nest HTTPS webhook URL when it is on the allowlist', async () => {
+    const url = await assertSafeWebhookUrl(nestWebhookUrl, allowlistPolicy);
+    expect(url.hostname).toBe('api-dev.zappi.money');
+    expect(url.pathname).toBe('/api/webhooks/watcher');
+  });
+
+  it('rejects a URL outside the allowlist', async () => {
+    await expectRejected('https://hooks.example/webhook', allowlistPolicy);
+    await expectRejected('https://api-dev.zappi.money/api/webhooks/other', allowlistPolicy);
+  });
+
+  it('treats a trailing slash as the same allowlisted Nest URL', async () => {
+    const url = await assertSafeWebhookUrl(`${nestWebhookUrl}/`, allowlistPolicy);
+    expect(canonicalWebhookUrl(url.href)).toBe(canonicalWebhookUrl(nestWebhookUrl));
   });
 });

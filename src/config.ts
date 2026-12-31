@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAINNET_USDB_TOKEN_IDENTIFIER } from './listen.js';
+import { parseWebhookUrlAllowlist } from './webhook-url.js';
 
 const toUndefinedIfEmpty = (v: string | undefined) => (v ? v : undefined);
 
@@ -24,6 +25,9 @@ const schema = z.object({
   WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   // Local-dev only: allow http:// loopback webhook URLs (mini UI receiver).
   WEBHOOK_ALLOW_LOCAL_HTTP: z.string().optional().transform(toUndefinedIfEmpty),
+  // Comma-separated Nest webhook URLs. Required when NODE_ENV=production.
+  WEBHOOK_URL_ALLOWLIST: z.string().optional().transform(toUndefinedIfEmpty),
+  NODE_ENV: z.string().optional().transform(toUndefinedIfEmpty),
   DEBUG: z.string().optional().transform(toUndefinedIfEmpty),
   USDB_TOKEN_IDENTIFIER: z.string().min(1).optional(),
 });
@@ -41,6 +45,7 @@ export type Config = {
   silenceMs: number;
   webhookTimeoutMs: number;
   webhookAllowLocalHttp: boolean;
+  webhookUrlAllowlist: string[];
   debug: boolean;
   usdbTokenId: string;
 };
@@ -56,6 +61,26 @@ export function loadConfig(
     throw new Error(`Bad environment:\n${problems}`);
   }
   const e = result.data;
+  let webhookUrlAllowlist: string[];
+  try {
+    webhookUrlAllowlist = parseWebhookUrlAllowlist(e.WEBHOOK_URL_ALLOWLIST);
+  } catch (error) {
+    throw new Error(`Bad environment:\n  ${(error as Error).message}`);
+  }
+  if (e.NODE_ENV === 'production' && webhookUrlAllowlist.length === 0) {
+    throw new Error(
+      'Bad environment:\n  WEBHOOK_URL_ALLOWLIST: required in production and pinned to the Nest webhook URL',
+    );
+  }
+  if (e.NODE_ENV === 'production') {
+    for (const entry of webhookUrlAllowlist) {
+      if (!entry.startsWith('https://')) {
+        throw new Error(
+          'Bad environment:\n  WEBHOOK_URL_ALLOWLIST: production entries must be https Nest webhook URLs',
+        );
+      }
+    }
+  }
   return {
     network: e.SPARK_NETWORK,
     wsUrl: e.SPARKSCAN_WS_URL,
@@ -69,6 +94,7 @@ export function loadConfig(
     silenceMs: e.SILENCE_MS,
     webhookTimeoutMs: e.WEBHOOK_TIMEOUT_MS,
     webhookAllowLocalHttp: e.WEBHOOK_ALLOW_LOCAL_HTTP === '1',
+    webhookUrlAllowlist,
     debug: e.DEBUG === '1',
     usdbTokenId: e.USDB_TOKEN_IDENTIFIER ?? MAINNET_USDB_TOKEN_IDENTIFIER,
   };

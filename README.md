@@ -89,6 +89,7 @@ so the entrypoint can chown that mount, then runs the watcher as `node`.
 | `SILENCE_MS` | `60000` | Force reconnect if the feed is silent this long |
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout |
 | `WEBHOOK_ALLOW_LOCAL_HTTP` | unset | `1` = allow `http://` loopback webhook URLs for local dev |
+| `WEBHOOK_URL_ALLOWLIST` | unset | Required when `NODE_ENV=production`. Comma-separated Nest webhook URLs (`ZAPPI_PUBLIC_GATEWAY_URL` + `/api/webhooks/watcher`) |
 | `DEBUG` | unset | `1` = one console line per matched live transaction |
 
 Live delivery retries through the SQLite outbox until a 2xx. There is no
@@ -133,9 +134,12 @@ list responses never include the secret.
 Webhook URLs must be public `https`. The watcher rejects loopback, link-local,
 RFC1918 private, unique-local, CGNAT `100.64.0.0/10`, and cloud metadata hosts,
 including after DNS resolve. Set `WEBHOOK_ALLOW_LOCAL_HTTP=1` only for local
-dev to allow `http://` loopback. Delivery and `POST /api/webhooks/{id}/test`
-resolve the host again at send time, refuse a blocked address, and do not
-follow redirects. A 3xx is a failed delivery.
+dev to allow `http://` loopback. When `WEBHOOK_URL_ALLOWLIST` is set, register
+and delivery accept only those exact URLs. Production requires that allowlist
+and pins it to the Nest webhook URL. Delivery and `POST /api/webhooks/{id}/test`
+resolve the host again at send time, refuse a blocked address, connect to the
+address that was just checked, keep the original host in TLS and `Host`, and
+do not follow redirects. A 3xx is a failed delivery.
 
 ## Webhook payload
 
@@ -194,6 +198,8 @@ live `(id, status, watched address)` per webhook. A worker POSTs pending rows:
 - **3xx** is a failed delivery; redirects are not followed
 - pending rows resume after watcher restart
 - the webhook host is resolved again at send time; a blocked address drops the row
+- delivery connects to the address accepted by that check, so a later lookup cannot change the peer
+- production requires `WEBHOOK_URL_ALLOWLIST` pinned to the Nest webhook URL
 - replacing a webhook secret (secret rotation) signs later deliveries with the new secret and moves that webhook's dropped `HTTP 401` rows back to pending
 
 ## Storage (SQLite)

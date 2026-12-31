@@ -61,7 +61,10 @@ function main(): void {
   };
 
   let stopping = false;
-  const webhookUrlPolicy = { allowLocalHttp: config.webhookAllowLocalHttp };
+  const webhookUrlPolicy = {
+    allowLocalHttp: config.webhookAllowLocalHttp,
+    allowlist: config.webhookUrlAllowlist,
+  };
   const outboxWorker = startOutboxWorker({
     store,
     timeoutMs: config.webhookTimeoutMs,

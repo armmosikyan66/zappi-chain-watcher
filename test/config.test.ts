@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     expect(c.debug).toBe(false);
     expect('webhookAttempts' in c).toBe(false);
     expect(c.webhookAllowLocalHttp).toBe(false);
+    expect(c.webhookUrlAllowlist).toEqual([]);
     expect(c.usdbTokenId).toBe(
       'btkn1xgrvjwey5ngcagvap2dzzvsy4uk8ua9x69k82dwvt5e7ef9drm9qztux87',
     );
@@ -50,5 +51,31 @@ describe('loadConfig', () => {
   it('ignores unused WEBHOOK_ATTEMPTS', () => {
     const c = loadConfig({ ...good, WEBHOOK_ATTEMPTS: '9' });
     expect('webhookAttempts' in c).toBe(false);
+  });
+
+  it('requires WEBHOOK_URL_ALLOWLIST in production', () => {
+    expect(() => loadConfig({ ...good, NODE_ENV: 'production' })).toThrow(
+      /WEBHOOK_URL_ALLOWLIST/,
+    );
+  });
+
+  it('pins the production allowlist to the Nest webhook URL', () => {
+    const nest = 'https://api-dev.zappi.money/api/webhooks/watcher';
+    const c = loadConfig({
+      ...good,
+      NODE_ENV: 'production',
+      WEBHOOK_URL_ALLOWLIST: nest,
+    });
+    expect(c.webhookUrlAllowlist).toEqual([nest]);
+  });
+
+  it('rejects a non-https production allowlist entry', () => {
+    expect(() =>
+      loadConfig({
+        ...good,
+        NODE_ENV: 'production',
+        WEBHOOK_URL_ALLOWLIST: 'http://127.0.0.1:3999/hook',
+      }),
+    ).toThrow(/https/);
   });
 });

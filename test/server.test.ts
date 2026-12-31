@@ -194,6 +194,54 @@ describe('http surface', () => {
   });
 });
 
+describe('webhook allowlist', () => {
+  let allowed: Server;
+  let allowedBase = '';
+  const nestUrl = 'https://api-dev.zappi.money/api/webhooks/watcher';
+
+  beforeAll(async () => {
+    const app = buildApp({
+      ...deps,
+      webhookUrlPolicy: {
+        allowLocalHttp: false,
+        allowlist: [nestUrl],
+      },
+    });
+    allowed = startServer(app, 0);
+    const addr = (allowed as unknown as { address: () => { port: number } }).address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3100;
+    allowedBase = `http://127.0.0.1:${port}`;
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
+  afterAll(() => allowed.close());
+
+  const post = (payload: string) =>
+    new Promise<{ status: number }>((resolve) => {
+      const req = request.request(
+        `${allowedBase}/api/webhooks`,
+        {
+          method: 'POST',
+          headers: { 'x-api-key': 'test-key-test-key-1234', 'content-type': 'application/json' },
+        },
+        () => {},
+      );
+      req.on('response', (res) => {
+        res.resume();
+        res.on('end', () => resolve({ status: res.statusCode ?? 0 }));
+      });
+      req.end(payload);
+    });
+
+  it('accepts the Nest HTTPS URL and rejects a URL outside the allowlist', async () => {
+    const secret = 'sixteen-chars-ok';
+    expect((await post(JSON.stringify({ url: nestUrl, secret }))).status).toBe(201);
+    expect(
+      (await post(JSON.stringify({ url: 'https://example.com/hook', secret }))).status,
+    ).toBe(400);
+  });
+});
+
 describe('express import', () => {
   it('buildApp returns an express app', () => {
     expect(typeof (buildApp(deps) as unknown as express.Express).listen).toBe('function');

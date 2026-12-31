@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { NormalizedTx } from './feed-message.js';
 import type { Direction, OutboxRow, Store, Webhook } from './store.js';
+import { postPinnedWebhook } from './webhook-post.js';
 import {
-  assertSafeWebhookUrl,
+  resolveSafeWebhookTarget,
   WebhookUrlRejected,
   type WebhookUrlPolicy,
 } from './webhook-url.js';
@@ -77,6 +78,8 @@ export type DispatcherOptions = {
   onDone?: (webhookId: number, txId: string, ok: boolean, error: string | null) => void;
 };
 
+type FetchFn = typeof fetch;
+
 export type OutboxWorkerOptions = {
   store: Store;
   timeoutMs: number;
@@ -121,10 +124,13 @@ async function postOnce(
   body: string,
   headers: Record<string, string>,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  fetchFn: FetchFn | undefined,
   policy: WebhookUrlPolicy,
 ): Promise<number> {
-  await assertSafeWebhookUrl(url, policy);
+  const target = await resolveSafeWebhookTarget(url, policy);
+  if (!fetchFn) {
+    return postPinnedWebhook(target, body, headers, timeoutMs);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -163,7 +169,7 @@ export async function deliverWebhook(
   payload: WebhookPayload,
   options: DispatcherOptions,
 ): Promise<boolean> {
-  const fetchFn = options.fetchFn ?? fetch;
+  const fetchFn = options.fetchFn;
   const policy = options.webhookUrlPolicy ?? defaultWebhookUrlPolicy;
   const body = JSON.stringify(payload);
   const headers = webhookHeaders(
@@ -250,7 +256,7 @@ async function deliverOutboxRow(
   store: Store,
   row: OutboxRow,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  fetchFn: FetchFn | undefined,
   now: () => Date,
   policy: WebhookUrlPolicy,
 ): Promise<void> {
@@ -350,7 +356,7 @@ async function deliverOutboxRow(
 }
 
 export async function processOutbox(options: OutboxWorkerOptions): Promise<number> {
-  const fetchFn = options.fetchFn ?? fetch;
+  const fetchFn = options.fetchFn;
   const now = options.now ?? (() => new Date());
   const policy = options.webhookUrlPolicy ?? defaultWebhookUrlPolicy;
   const due = options.store.listDueOutbox(now().toISOString());

@@ -6,6 +6,13 @@ export type LookupFn = (hostname: string) => Promise<string[]>;
 export type WebhookUrlPolicy = {
   allowLocalHttp: boolean;
   lookup?: LookupFn;
+  allowlist?: string[];
+};
+
+export type SafeWebhookTarget = {
+  url: URL;
+  hostname: string;
+  addresses: string[];
 };
 
 export class WebhookUrlRejected extends Error {
@@ -153,6 +160,58 @@ function hostnameIsBlockedName(hostname: string): boolean {
   return false;
 }
 
+export function canonicalWebhookUrl(raw: string): string {
+  const url = new URL(raw);
+  if (url.username || url.password) {
+    throw new Error('webhook url is not allowed');
+  }
+  const hostname = normalizeHostname(url.hostname);
+  if (!hostname) {
+    throw new Error('webhook url is not allowed');
+  }
+  const defaultPort = url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '';
+  const hostForUrl = isIP(hostname) === 6 ? `[${hostname}]` : hostname;
+  const hostPort =
+    url.port && url.port !== defaultPort ? `${hostForUrl}:${url.port}` : hostForUrl;
+  let path = url.pathname || '/';
+  if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+  return `${url.protocol}//${hostPort}${path}${url.search}`;
+}
+
+export function parseWebhookUrlAllowlist(raw: string | undefined): string[] {
+  if (!raw || !raw.trim()) return [];
+  const entries = raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const entry of entries) {
+    let canonical: string;
+    try {
+      canonical = canonicalWebhookUrl(entry);
+    } catch {
+      throw new Error(`WEBHOOK_URL_ALLOWLIST entry is not a URL: ${entry}`);
+    }
+    const parsed = new URL(entry);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error(`WEBHOOK_URL_ALLOWLIST entry must be http(s): ${entry}`);
+    }
+    out.push(canonical);
+  }
+  return out;
+}
+
+function urlIsAllowlisted(url: URL, allowlist: string[] | undefined): boolean {
+  if (!allowlist || allowlist.length === 0) return true;
+  let canonical: string;
+  try {
+    canonical = canonicalWebhookUrl(url.href);
+  } catch {
+    return false;
+  }
+  return allowlist.includes(canonical);
+}
+
 async function resolveAddresses(
   hostname: string,
   lookup: LookupFn,
@@ -171,10 +230,10 @@ async function resolveAddresses(
   }
 }
 
-export async function assertSafeWebhookUrl(
+export async function resolveSafeWebhookTarget(
   raw: string,
   policy: WebhookUrlPolicy,
-): Promise<URL> {
+): Promise<SafeWebhookTarget> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -188,6 +247,10 @@ export async function assertSafeWebhookUrl(
 
   const hostname = normalizeHostname(url.hostname);
   if (!hostname) {
+    throw new WebhookUrlRejected('webhook url is not allowed');
+  }
+
+  if (!urlIsAllowlisted(url, policy.allowlist)) {
     throw new WebhookUrlRejected('webhook url is not allowed');
   }
 
@@ -205,19 +268,25 @@ export async function assertSafeWebhookUrl(
     throw new WebhookUrlRejected('webhook url is not allowed');
   }
 
-  if (policy.allowLocalHttp && allLoopback) {
-    return url;
-  }
-
-  if (hostnameIsBlockedName(hostname) || (isIP(hostname) !== 0 && ipIsBlocked(hostname))) {
-    throw new WebhookUrlRejected('webhook url is not allowed');
-  }
-
-  for (const address of addresses) {
-    if (ipIsBlocked(address)) {
+  if (!(policy.allowLocalHttp && allLoopback)) {
+    if (hostnameIsBlockedName(hostname) || (isIP(hostname) !== 0 && ipIsBlocked(hostname))) {
       throw new WebhookUrlRejected('webhook url is not allowed');
+    }
+
+    for (const address of addresses) {
+      if (ipIsBlocked(address)) {
+        throw new WebhookUrlRejected('webhook url is not allowed');
+      }
     }
   }
 
-  return url;
+  return { url, hostname, addresses };
+}
+
+export async function assertSafeWebhookUrl(
+  raw: string,
+  policy: WebhookUrlPolicy,
+): Promise<URL> {
+  const target = await resolveSafeWebhookTarget(raw, policy);
+  return target.url;
 }
